@@ -1,0 +1,32 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.aistudio/
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Runtime workspace, uploads, and generated clips/media
+workspace/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+
+# AI Studio pasted/reference assets
+public/assets/aistudio/
+
+# OS
+Thumbs.db

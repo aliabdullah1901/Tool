@@ -1,0 +1,9 @@
+faster-whisper
+numpy
+openai
+opencv-python
+yt-dlp
+
+# Optional for NVIDIA CUDA 12 GPU acceleration:
+# nvidia-cublas-cu12
+# nvidia-cudnn-cu12

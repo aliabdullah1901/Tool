@@ -1,0 +1,6 @@
+{
+  "name": "ClipForge",
+  "description": "Drag-and-drop livestream & VOD campaign clipper studio with Variety Gaming presets, Twitch/YouTube support, 2-3s scroll-stopper hooks, and GPU/FFmpeg sync fixes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
