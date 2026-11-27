@@ -9,10 +9,14 @@
 
 ### Setup
 ```bash
-# 1. Install web dashboard dependencies
+# 1. Clone the repository
+git clone <your-repo-url>
+cd Tool
+
+# 2. Install web dashboard dependencies
 npm install
 
-# 2. Create Python virtual environment & install clipper dependencies
+# 3. Create Python virtual environment & install clipper dependencies
 python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
@@ -25,15 +29,31 @@ pip install -r requirements.txt
 pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 ```
 
-### Configure `.env`
-Copy `.env.example` to `.env` in the project root and set your keys:
-```env
-LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-LLM_API_KEY=your-gemini-ai-studio-key
-LLM_MODEL=gemini-2.5-flash
+### LLM Setup & Configure `.env`
+Copy `.env.example` to `.env` in the project root (`copy .env.example .env` on Windows, `cp .env.example .env` on macOS/Linux).
 
-# Optional fast Whisper API (free tier available on Groq):
-GROQ_API_KEY=your-groq-key
+**Option A — Local LLM with Ollama (Free, Default in `.env.example`):**
+1. Install Ollama from [ollama.com](https://ollama.com) and make sure it is running (`ollama serve` or the Ollama desktop app).
+2. Pull the model:
+   ```bash
+   ollama pull qwen2.5:3b-instruct
+   ```
+3. Keep the default Ollama settings in `.env`:
+   ```env
+   LLM_BASE_URL="http://localhost:11434/v1"
+   LLM_API_KEY="ollama"
+   LLM_MODEL="qwen2.5:3b-instruct"
+   GROQ_API_KEY=""
+   ```
+
+**Option B — Cloud LLM (Google Gemini / OpenAI-compatible):**
+```env
+LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/"
+LLM_API_KEY="your-gemini-ai-studio-key"
+LLM_MODEL="gemini-2.5-flash"
+
+# Optional fast Whisper API (free tier available on Groq; leave empty for local faster-whisper):
+GROQ_API_KEY="your-groq-key"
 ```
 
 ### Launch Dashboard
