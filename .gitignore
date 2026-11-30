@@ -1,8 +1,40 @@
+# Dependencies & build
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
 *.log
+
+# Environment files (keep .env.example)
+.env
 .env*
 !.env.example
+
+# AI Studio local artifacts & pasted assets
+.aistudio/
+public/assets/aistudio/
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Runtime workspace, uploads, and generated/source media
+workspace/
+raw/
+exports/
+references/
+memes/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+
+# OS
+.DS_Store
+Thumbs.db
