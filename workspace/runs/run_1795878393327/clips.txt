@@ -1,8 +1,0 @@
-#1 Co-op Betrayal  [final 7.26 | llm 9 | signal 3.2]
-  00:41:47 - 00:42:18 (~31s)  category: Reactions
-  hook: "We just gave him our IDs."
-  on-screen: We just gave him our IDs. And we have come here with him.
-  scroll-stopper: kinetic_banner / snap / impact_boom | tpl=hormozi_pop
-  why: The clip starts with a clear and surprising co-op betrayal moment, setting up a tense and dramatic scene with immediate impact.
-  tip: Use a quick transition to the next part of the conversation to maintain the viewer's engagement.
-

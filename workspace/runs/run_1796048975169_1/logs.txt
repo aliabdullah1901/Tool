@@ -1,73 +1,0 @@
-Launching clipper.py (Facts, Figures & Q&A Reveals)...
-[0] Checking LLM (qwen2.5:3b-instruct @ http://localhost:11434/v1, key=***)...
-    LLM connection OK
-[1] Downloading audio only (lite mode, youtube)...
-[youtube] Extracting URL: https://youtu.be/8-FQdbs1L9U?si=Vbx-JBW8XC1a8XCQ
-[youtube] 8-FQdbs1L9U: Downloading webpage
-[youtube] 8-FQdbs1L9U: Downloading tv samsung player API JSON
-[youtube] 8-FQdbs1L9U: Downloading visionos player API JSON
-[youtube] 8-FQdbs1L9U: Downloading player b485e332-tv
-[youtube] [jsc:node] Solving JS challenges using node
-WARNING: [youtube] [jsc] Remote component challenge solver script (node) was skipped. It may be required to solve JS challenges. You can enable the download with  --remote-components ejs:github  (recommended). For more information and alternatives, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS
-WARNING: [youtube] 8-FQdbs1L9U: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed. Review any warnings presented before this message. For more details, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS
-[youtube] 8-FQdbs1L9U: Downloading m3u8 information
-[info] 8-FQdbs1L9U: Downloading 1 format(s): 250
-[download] Destination: C:\Users\mmmab\OneDrive\Documents\Tool\workspace\runs\run_1796048975169_1\work\audio.webm
-[download]   0.0% of   22.32MiB at  644.78KiB/s ETA 00:35[download]   0.0% of   22.32MiB at    1.37MiB/s ETA 00:16[download]   0.0% of   22.32MiB at    2.77MiB/s ETA 00:08[download]   0.1% of   22.32MiB at    5.27MiB/s ETA 00:04[download]   0.1% of   22.32MiB at    5.60MiB/s ETA 00:03[download]   0.3% of   22.32MiB at    5.70MiB/s ETA 00:03[download]   0.6% of   22.32MiB at    7.70MiB/s ETA 00:02[download]   1.1% of   22.32MiB at   11.45MiB/s ETA 00:01[download]   2.2% of   22.32MiB at   17.53MiB/s ETA 00:01[download]   4.5% of   22.32MiB at   29.22MiB/s ETA 00:00[download]   9.0% of   22.32MiB at   40.43MiB/s ETA 00:00
-[download]  17.9% of   22.32MiB at   46.33MiB/s ETA 00:00
-[download]  35.8% of   22.32MiB at   13.35MiB/s ETA 00:01
-[download]  42.7% of   22.32MiB at    9.52MiB/s ETA 00:01
-[download]  42.7% of   22.32MiB at  Unknown B/s ETA Unknown[download]  42.7% of   22.32MiB at    2.19MiB/s ETA 00:05  [download]  42.7% of   22.32MiB at    3.66MiB/s ETA 00:03[download]  42.8% of   22.32MiB at    4.39MiB/s ETA 00:02[download]  42.8% of   22.32MiB at    4.36MiB/s ETA 00:02[download]  43.0% of   22.32MiB at    5.83MiB/s ETA 00:02[download]  43.3% of   22.32MiB at    7.76MiB/s ETA 00:01[download]  43.8% of   22.32MiB at    3.75MiB/s ETA 00:03
-[download]  44.9% of   22.32MiB at    4.39MiB/s ETA 00:02
-[download]  47.2% of   22.32MiB at    4.07MiB/s ETA 00:02
-[download]  51.7% of   22.32MiB at    3.72MiB/s ETA 00:02
-[download]  60.6% of   22.32MiB at    3.71MiB/s ETA 00:02
-[download]  77.2% of   22.32MiB at    3.67MiB/s ETA 00:01
-[download]  87.0% of   22.32MiB at    3.68MiB/s ETA 00:00
-[download]  87.0% of   22.32MiB at  Unknown B/s ETA Unknown[download]  87.0% of   22.32MiB at  Unknown B/s ETA Unknown[download]  87.0% of   22.32MiB at    5.16MiB/s ETA 00:00  [download]  87.1% of   22.32MiB at    7.62MiB/s ETA 00:00[download]  87.1% of   22.32MiB at   11.99MiB/s ETA 00:00[download]  87.3% of   22.32MiB at   11.28MiB/s ETA 00:00[download]  87.6% of   22.32MiB at    5.74MiB/s ETA 00:00[download]  88.1% of   22.32MiB at    4.94MiB/s ETA 00:00[download]  89.2% of   22.32MiB at    4.31MiB/s ETA 00:00
-[download]  91.5% of   22.32MiB at    3.91MiB/s ETA 00:00
-[download]  96.0% of   22.32MiB at    3.80MiB/s ETA 00:00
-[download] 100.0% of   22.32MiB at    3.78MiB/s ETA 00:00[download] 100% of   22.32MiB in 00:00:04 at 4.84MiB/s
-[3] Measuring loudness (streaming)...
-    scanned 00:30:00 (6.3s elapsed)
-    loudness scan done in 10.0s
-    stream length: 00:48:20 | niche: Facts, Figures & Q&A Reveals
-[4] Peak-only transcription (api:whisper-large-v3-turbo): 12 spikes -> 10 windows (22.4 min of 00:48:20, 46.2% of stream)
-    transcribing 10 intervals via whisper-large-v3-turbo (2 workers)...
-    HTTP 401 authentication error for https://api.groq.com/openai/v1/ (key=gsk_...xYFg): Error code: 401 - Invalid API Key (Check GROQ_API_KEY / STT_API_KEY in .env — Groq keys start with gsk_...; remove GROQ_API_KEY or switch STT to Local GPU/CPU if you only have a Google key.)
-    STT auto mode: falling back to local faster-whisper (small)...
-    loading faster-whisper (small, device=auto)...
-    whisper ACTIVE on CUDA (small/int8)
-    [1/10] 00:00:00-00:03:08 (188s): 374 words in 10.6s (17.7x realtime)
-    [2/10] 00:06:37-00:08:37 (120s): 308 words in 10.8s (11.1x realtime)
-    [3/10] 00:10:37-00:12:37 (120s): 242 words in 21.9s (5.5x realtime)
-    [4/10] 00:19:49-00:23:30 (221s): 427 words in 20.1s (11.0x realtime)
-    [5/10] 00:26:00-00:28:00 (120s): 226 words in 9.2s (13.0x realtime)
-    [6/10] 00:32:06-00:34:06 (120s): 238 words in 9.3s (12.8x realtime)
-    [7/10] 00:36:08-00:38:08 (120s): 255 words in 7.8s (15.4x realtime)
-    [8/10] 00:41:35-00:43:35 (120s): 295 words in 8.3s (14.4x realtime)
-    [9/10] 00:43:54-00:45:54 (120s): 259 words in 7.8s (15.3x realtime)
-    [10/10] 00:46:48-00:48:20 (92s): 168 words in 5.1s (17.9x realtime)
-    local transcription finished in 111.2s
-[5] Scoring highlights...
-    judging 9 peaks with qwen2.5:3b-instruct
-  [1-2/9] judging 2 peaks...
-      no clip here (LLM returned null)
-    [1/9] 00:00:06 kept: World War II: The Turning Point (llm 9, signal 10.0)
-    [2/9] 00:07:37 kept: The British Empire's War Announcement (llm 9, signal 3.6)
-  [3-4/9] judging 2 peaks...
-      no clip here (LLM returned null)
-    [3/9] 00:44:54 kept: Japan's Surrender After Hiroshima and Nagasaki (llm 9, signal 2.3)
-    [4/9] 00:22:30 kept: Hitler's Secret Plan (llm 9, signal 1.8)
-  [5-6/9] judging 2 peaks...
-      no clip here (LLM returned null)
-    [5/9] 00:42:35 kept: Hitler's Suicide and Aftermath (llm 9, signal 1.5)
-    [6/9] 00:47:48 kept: The British Empire's Fall in India (llm 9, signal 1.4)
-  [7-8/9] judging 2 peaks...
-    LLM error (Request timed out.), waiting 8s, retry 1/4
-    LLM error (Connection error.), waiting 16s, retry 2/4
-    LLM error (Connection error.), waiting 24s, retry 3/4
-    LLM error (Connection error.), waiting 32s, retry 4/4
-    [7/9] 00:27:00 -> API/parse failure
-    [8/9] 00:37:08 -> API/parse failure
-  [9-9/9] judging 1 peaks...
