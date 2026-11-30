@@ -53,8 +53,8 @@
       "noChat": true,
       "fullDownload": false
     },
-    "status": "running",
-    "stage": "Judging highlights (8/9)",
+    "status": "cancelled",
+    "stage": "Cancelled by user",
     "progressPct": 86,
     "outDir": "C:\\Users\\mmmab\\OneDrive\\Documents\\Tool\\workspace\\runs\\run_1796048975169_1",
     "logs": [
@@ -125,7 +125,13 @@
       "    [6/9] 00:47:48 kept: The British Empire's Fall in India (llm 9, signal 1.4)",
       "  [7-8/9] judging 2 peaks...",
       "    LLM error (Request timed out.), waiting 8s, retry 1/4",
-      "    LLM error (Connection error.), waiting 16s, retry 2/4"
+      "    LLM error (Connection error.), waiting 16s, retry 2/4",
+      "    LLM error (Connection error.), waiting 24s, retry 3/4",
+      "    LLM error (Connection error.), waiting 32s, retry 4/4",
+      "    [7/9] 00:27:00 -> API/parse failure",
+      "    [8/9] 00:37:08 -> API/parse failure",
+      "  [9-9/9] judging 1 peaks...",
+      "Run cancelled by user."
     ],
     "clips": [],
     "createdAt": "2026-11-30T14:29:35.171Z"

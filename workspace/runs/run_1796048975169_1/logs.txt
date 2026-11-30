@@ -66,3 +66,8 @@ WARNING: [youtube] 8-FQdbs1L9U: n challenge solving failed: Some formats may be 
   [7-8/9] judging 2 peaks...
     LLM error (Request timed out.), waiting 8s, retry 1/4
     LLM error (Connection error.), waiting 16s, retry 2/4
+    LLM error (Connection error.), waiting 24s, retry 3/4
+    LLM error (Connection error.), waiting 32s, retry 4/4
+    [7/9] 00:27:00 -> API/parse failure
+    [8/9] 00:37:08 -> API/parse failure
+  [9-9/9] judging 1 peaks...
