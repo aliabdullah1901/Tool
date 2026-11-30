@@ -4,6 +4,7 @@ import type {
   ClipCandidate,
   ClipJob,
   JobOptions,
+  ReviewStatus,
   StorageSummary,
   SystemStatus,
 } from './shared/types';
@@ -20,6 +21,8 @@ import { ClipQueueTable } from './components/ClipQueueTable';
 import { HookStudioPanel } from './components/HookStudioPanel';
 import { CampaignsView } from './components/CampaignsView';
 import { ClipsLibraryView } from './components/ClipsLibraryView';
+import { SystemDoctorModal } from './components/SystemDoctorModal';
+import { PromptEditorView } from './components/PromptEditorView';
 
 function buildDefaultOptions(campaign: CampaignPreset): JobOptions {
   return {
@@ -49,6 +52,13 @@ function buildDefaultOptions(campaign: CampaignPreset): JobOptions {
     wordsPerLine: 3,
     audioNormalize: true,
     creatorTag: '',
+    watermarkStyle: 'off',
+    watermarkText: '',
+    watermarkOpacity: 0.25,
+    watermarkSize: 'medium',
+    musicMood: 'none',
+    musicDb: -22,
+    launchMode: false,
     noChat: false,
     fullDownload: false,
   };
@@ -78,6 +88,7 @@ export default function App() {
 
   const [isRerendering, setIsRerendering] = useState(false);
   const [rerenderNotice, setRerenderNotice] = useState<string | null>(null);
+  const [showDoctorModal, setShowDoctorModal] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -146,52 +157,76 @@ export default function App() {
     })();
   }, []);
 
-  // Subscribe to SSE for any active running job
+  const runningJobIdsKey = useMemo(
+    () =>
+      jobs
+        .filter((j) => j.status === 'running')
+        .map((j) => j.id)
+        .sort()
+        .join(','),
+    [jobs]
+  );
+
+  const selectedJobIdRef = useRef<string | null>(selectedJobId);
+  selectedJobIdRef.current = selectedJobId;
+
+  // Subscribe to SSE for every active running job so switching drops never freezes background runs
   useEffect(() => {
-    if (!selectedJob || selectedJob.status !== 'running') return;
-    const es = new EventSource(`/api/jobs/${encodeURIComponent(selectedJob.id)}/events`);
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as {
-          type: string;
-          job?: ClipJob;
-          lines?: string[];
-          stage?: string;
-          progressPct?: number;
-        };
-        if (msg.type === 'init' && msg.job) {
-          setJobs((prev) => prev.map((j) => (j.id === msg.job!.id ? msg.job! : j)));
-        } else if (msg.type === 'log') {
-          setJobs((prev) =>
-            prev.map((j) =>
-              j.id === selectedJob.id
-                ? {
-                    ...j,
-                    stage: msg.stage || j.stage,
-                    progressPct: msg.progressPct ?? j.progressPct,
-                    logs: [...j.logs, ...(msg.lines || [])].slice(-300),
-                  }
-                : j
-            )
-          );
-        } else if (msg.type === 'done' && msg.job) {
-          const doneJob = msg.job;
-          setJobs((prev) => prev.map((j) => (j.id === doneJob.id ? doneJob : j)));
-          if (doneJob.clips.length > 0) {
-            setSelectedClipIndex(doneJob.clips[0].index);
+    const ids = runningJobIdsKey ? runningJobIdsKey.split(',').filter(Boolean) : [];
+    if (ids.length === 0) return;
+
+    const sources = new Map<string, EventSource>();
+    for (const jobId of ids) {
+      const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`);
+      sources.set(jobId, es);
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as {
+            type: string;
+            job?: ClipJob;
+            lines?: string[];
+            stage?: string;
+            progressPct?: number;
+          };
+          if (msg.type === 'init' && msg.job) {
+            setJobs((prev) => prev.map((j) => (j.id === msg.job!.id ? msg.job! : j)));
+          } else if (msg.type === 'log') {
+            setJobs((prev) =>
+              prev.map((j) =>
+                j.id === jobId
+                  ? {
+                      ...j,
+                      stage: msg.stage || j.stage,
+                      progressPct: msg.progressPct ?? j.progressPct,
+                      logs: [...j.logs, ...(msg.lines || [])].slice(-300),
+                    }
+                  : j
+              )
+            );
+          } else if (msg.type === 'done' && msg.job) {
+            const doneJob = msg.job;
+            setJobs((prev) => prev.map((j) => (j.id === doneJob.id ? doneJob : j)));
+            if (selectedJobIdRef.current === doneJob.id && doneJob.clips.length > 0) {
+              setSelectedClipIndex(doneJob.clips[0].index);
+            }
+            void refreshStorage();
+            es.close();
           }
-          void refreshStorage();
-          es.close();
+        } catch {
+          // ignore malformed SSE chunk
         }
-      } catch {
-        // ignore malformed SSE chunk
+      };
+      es.onerror = () => {
+        es.close();
+      };
+    }
+
+    return () => {
+      for (const es of sources.values()) {
+        es.close();
       }
     };
-    es.onerror = () => {
-      es.close();
-    };
-    return () => es.close();
-  }, [selectedJob?.id, selectedJob?.status]);
+  }, [runningJobIdsKey]);
 
   const handleSelectCampaign = (id: string) => {
     setSelectedCampaignId(id);
@@ -273,7 +308,7 @@ export default function App() {
         setValidationError(data.error || 'Could not start clipper run.');
         return;
       }
-      setJobs((prev) => [data, ...prev]);
+      setJobs((prev) => [data, ...prev.filter((j) => j.id !== data.id)]);
       setSelectedJobId(data.id);
       setSelectedClipIndex(data.clips[0]?.index ?? null);
     } catch {
@@ -436,6 +471,28 @@ export default function App() {
     }
   };
 
+  const handleReviewClip = async (clipIndex: number, status: ReviewStatus) => {
+    if (!selectedJob) return;
+    try {
+      const res = await fetch(
+        `/api/jobs/${encodeURIComponent(selectedJob.id)}/clips/${clipIndex}/review`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status }),
+        }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { job?: ClipJob };
+        if (data.job) {
+          setJobs((prev) => prev.map((j) => (j.id === data.job!.id ? data.job! : j)));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSaveCampaign = async (preset: Partial<CampaignPreset>) => {
     const res = await fetch('/api/campaigns', {
       method: 'POST',
@@ -476,11 +533,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#090A0F] text-zinc-100">
+    <div className="min-h-screen flex flex-col bg-[#080908] text-zinc-100">
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onNewDrop={handleNewDrop}
+        systemStatus={systemStatus}
+        onOpenDoctor={() => setShowDoctorModal(true)}
       />
 
       {activeTab === 'studio' && (
@@ -553,6 +612,7 @@ export default function App() {
                   clip={selectedClip}
                   onRerender={handleRerenderClip}
                   onRestoreBackup={handleRestoreBackup}
+                  onReview={handleReviewClip}
                   isRerendering={isRerendering}
                   rerenderNotice={rerenderNotice}
                 />
@@ -590,6 +650,11 @@ export default function App() {
           />
         </main>
       )}
+      {activeTab === 'director' && <PromptEditorView />}
+      <SystemDoctorModal
+        open={showDoctorModal}
+        onClose={() => setShowDoctorModal(false)}
+      />
     </div>
   );
 }

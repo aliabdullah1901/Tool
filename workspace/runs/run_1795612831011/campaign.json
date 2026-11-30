@@ -1,0 +1,20 @@
+{
+  "name": "Variety Gaming & Funny Rage",
+  "guidance": "Focus on unscripted screams, jump scares, absurd deaths, co-op betrayal, and desk-slam rage with immediate 2.5s hook payoff.",
+  "extra_hype": [
+    "rage",
+    "uninstall",
+    "rigged",
+    "clip that",
+    "scared",
+    "respawn",
+    "controller",
+    "scream"
+  ],
+  "min_dur": 15,
+  "max_dur": 65,
+  "min_score": 7,
+  "hook_style": "kinetic_banner",
+  "zoom_punch": "snap",
+  "hook_sfx": "impact_boom"
+}

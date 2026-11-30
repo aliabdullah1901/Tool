@@ -1,0 +1,103 @@
+[
+  {
+    "id": "variety_gaming_rage",
+    "name": "Variety Gaming & Funny Rage",
+    "niche": "variety_gaming_rage",
+    "guidance": "Focus on unscripted screams, jump scares, absurd deaths, co-op betrayal, and desk-slam rage with immediate 2.5s hook payoff.",
+    "extraHype": [
+      "rage",
+      "uninstall",
+      "rigged",
+      "clip that",
+      "scared",
+      "respawn",
+      "controller",
+      "scream"
+    ],
+    "minDur": 15,
+    "maxDur": 65,
+    "minScore": 7,
+    "layout": "blur",
+    "hookStyle": "kinetic_banner",
+    "zoomPunch": "snap",
+    "hookSfx": "impact_boom",
+    "builtIn": true
+  },
+  {
+    "id": "competitive_fps",
+    "name": "Competitive FPS & Clutches",
+    "niche": "competitive_fps",
+    "guidance": "Focus on 1vX clutch plays, insane flicks, team comms erupting, and fast 2-4s setup before the round-winning shot.",
+    "extraHype": [
+      "clutch",
+      "one tap",
+      "ace",
+      "diff",
+      "planted",
+      "defuse",
+      "flick"
+    ],
+    "minDur": 15,
+    "maxDur": 60,
+    "minScore": 7,
+    "layout": "blur",
+    "hookStyle": "kinetic_banner",
+    "zoomPunch": "snap",
+    "hookSfx": "glitch_pop",
+    "builtIn": true
+  },
+  {
+    "id": "irl_commentary",
+    "name": "IRL, Podcasts & Reactions",
+    "niche": "irl_commentary",
+    "guidance": "Focus on bold opening hooks, hilarious story twists, heated debates, and clean standalone comedic reactions.",
+    "extraHype": [
+      "wait",
+      "actually",
+      "honestly",
+      "listen",
+      "cap",
+      "crazy",
+      "story"
+    ],
+    "minDur": 18,
+    "maxDur": 75,
+    "minScore": 7,
+    "layout": "crop",
+    "hookStyle": "clean_top",
+    "zoomPunch": "slow_push",
+    "hookSfx": "whoosh_riser",
+    "builtIn": true
+  },
+  {
+    "id": "facts_and_figures",
+    "name": "Facts, Figures & Q&A Reveals",
+    "niche": "facts_and_figures",
+    "guidance": "Open with an intriguing question or surprising number in the first 3s, keep curiosity tension high, and deliver the exact factual answer or figure right at the end.",
+    "extraHype": [
+      "did you know",
+      "percent",
+      "billion",
+      "million",
+      "actually",
+      "turns out",
+      "reason",
+      "answer",
+      "fact",
+      "number",
+      "why",
+      "secret"
+    ],
+    "minDur": 18,
+    "maxDur": 65,
+    "minScore": 7,
+    "layout": "blur",
+    "hookStyle": "kinetic_banner",
+    "zoomPunch": "slow_push",
+    "hookSfx": "whoosh_riser",
+    "captionTemplate": "boxed_dark",
+    "captionPosition": "bottom",
+    "captionAccent": "#B8FF00",
+    "builtIn": true
+  }
+]

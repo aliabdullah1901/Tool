@@ -1,0 +1,24 @@
+{
+  "name": "Facts, Figures & Q&A Reveals",
+  "guidance": "Open with an intriguing question or surprising number in the first 3s, keep curiosity tension high, and deliver the exact factual answer or figure right at the end.",
+  "extra_hype": [
+    "did you know",
+    "percent",
+    "billion",
+    "million",
+    "actually",
+    "turns out",
+    "reason",
+    "answer",
+    "fact",
+    "number",
+    "why",
+    "secret"
+  ],
+  "min_dur": 18,
+  "max_dur": 65,
+  "min_score": 7,
+  "hook_style": "kinetic_banner",
+  "zoom_punch": "slow_push",
+  "hook_sfx": "whoosh_riser"
+}

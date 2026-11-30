@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  UploadCloud,
   Link2,
+  Upload,
   Play,
-  Layers,
-  SlidersHorizontal,
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
@@ -18,6 +16,9 @@ import type {
   HookStyle,
   JobOptions,
   LayoutMode,
+  MusicMood,
+  WatermarkSize,
+  WatermarkStyle,
   WhisperBackend,
   ZoomPunch,
 } from '../shared/types';
@@ -42,7 +43,7 @@ interface DropIntakePanelProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
-const ACCENT_SWATCHES = ['#FFE600', '#FFFFFF', '#38BDF8', '#4ADE80', '#A78BFA'];
+const ACCENT_SWATCHES = ['#FF3355', '#FFFFFF', '#B8FF00', '#38BDF8', '#E879F9'];
 
 export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
   campaign,
@@ -139,244 +140,304 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
   };
 
   return (
-    <section
-      aria-label="Drop and Launch Stream"
-      className="bg-[#11131B] border border-[#232738] rounded-lg p-5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-        <div>
-          <h1 className="font-display text-xl font-semibold text-zinc-100">
-            Drop VOD or Paste Stream Link
+    <section aria-label="Drop and Launch Stream" className="space-y-4">
+      {/* Hero Intake Bar */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        className={`rounded-lg border p-4 sm:p-5 transition-colors ${
+          dragging
+            ? 'border-[#B8FF00] bg-[#141A10]'
+            : 'border-[#202420] bg-[#0E100E]'
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="video/*,.mp4,.mkv,.mov,.webm"
+          className="sr-only"
+          id="vod-file-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onFileSelected(file);
+          }}
+        />
+
+        <div className="flex flex-wrap items-center gap-3 mb-3">
+          <h1 className="font-display text-3xl sm:text-4xl tracking-tight text-zinc-100 leading-none uppercase">
+            DROP THE <span className="text-[#B8FF00]">VOD.</span>
           </h1>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Active preset: <span className="text-zinc-200 font-medium">{campaign.name}</span> · Supports Twitch VODs/Clips, YouTube, Kick, and local recordings
-          </p>
+          <span className="px-2.5 py-0.5 rounded border border-[#B8FF00]/35 bg-[#B8FF00]/10 text-[#B8FF00] text-[11px] font-medium whitespace-nowrap">
+            {campaign.name}
+          </span>
+          <span className="ml-auto hidden sm:inline text-[11px] font-mono-tabular text-zinc-500">
+            {uploadedSource
+              ? `${uploadedSource.filename} (${formatBytes(uploadedSource.sizeBytes)})`
+              : detection.valid
+                ? `${detection.label}${detection.chatReplaySupported ? ' · Chat Replay' : ''}`
+                : 'Twitch · YouTube · Kick · Local MP4/MKV'}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onLoadSample}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#2C3147] text-zinc-200 hover:bg-[#171A26] hover:border-[#6366F1]/70 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Layers className="w-3.5 h-3.5 text-[#818CF8]" aria-hidden="true" />
-            <span>Load Sample Batch</span>
-          </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative flex-1 flex items-center">
+            <Link2
+              className="w-4 h-4 text-zinc-500 absolute left-3 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              ref={urlInputRef}
+              id="stream-url-input"
+              type="text"
+              aria-label="Stream URL or Local Disk Path"
+              value={sourceInput}
+              disabled={Boolean(uploadedSource)}
+              onChange={(e) => onChangeSourceInput(e.target.value)}
+              placeholder="Paste a Twitch, YouTube or Kick link — or drop an MP4 / MKV / MOV..."
+              className="w-full h-11 pl-9 pr-20 text-xs rounded-md bg-[#080908] border border-[#242824] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#B8FF00] disabled:opacity-60"
+            />
+            <div className="absolute right-2 flex items-center gap-1.5">
+              {uploadedSource && (
+                <button
+                  type="button"
+                  onClick={onClearUploadedSource}
+                  className="px-2 py-1 text-[10px] font-mono-tabular rounded bg-[#181B18] border border-[#2C322C] text-zinc-300 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+              <label
+                htmlFor="vod-file-input"
+                title="Browse local video file"
+                className="p-1.5 rounded hover:bg-[#1A1D1A] text-zinc-400 hover:text-[#B8FF00] cursor-pointer transition-colors"
+              >
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                <span className="sr-only">or browse local video file</span>
+              </label>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={onLaunch}
             disabled={isLaunching || uploadProgress !== null}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 transition-colors whitespace-nowrap shrink-0"
+            className="h-11 px-5 inline-flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wide rounded-md bg-[#B8FF00] hover:bg-[#CCFF33] disabled:opacity-50 text-[#080908] transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
             <span>{isLaunching ? 'Starting...' : 'Run Clipper'}</span>
           </button>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Dropzone */}
-        <div className="xl:col-span-3 flex flex-col">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={handleDrop}
-            className={`flex-1 rounded-md border border-dashed p-4 flex flex-col justify-center items-center text-center transition-colors ${
-              dragging
-                ? 'border-[#6366F1] bg-[#6366F1]/10'
-                : 'border-[#2C3147] bg-[#0B0D14] hover:border-zinc-500'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/*,.mp4,.mkv,.mov,.webm"
-              className="sr-only"
-              id="vod-file-input"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onFileSelected(file);
-              }}
-            />
-            <UploadCloud className="w-6 h-6 text-[#818CF8] mb-2" aria-hidden="true" />
-            {uploadProgress !== null ? (
-              <div className="w-full max-w-xs">
-                <div className="text-xs font-medium text-zinc-200 mb-1.5 font-mono-tabular">
-                  Uploading VOD... {uploadProgress}%
-                </div>
-                <div className="h-1.5 w-full bg-[#1B1F2E] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#6366F1] transition-all"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-              </div>
-            ) : uploadedSource ? (
-              <div className="space-y-1">
-                <div className="text-xs font-semibold text-emerald-400 truncate max-w-[230px]">
-                  {uploadedSource.filename}
-                </div>
-                <div className="text-[11px] text-zinc-400 font-mono-tabular">
-                  {formatBytes(uploadedSource.sizeBytes)} · Uploaded locally
-                </div>
-                <button
-                  type="button"
-                  onClick={onClearUploadedSource}
-                  className="text-[11px] text-zinc-300 underline hover:text-white mt-1"
-                >
-                  Clear file
-                </button>
-              </div>
-            ) : (
-              <div>
-                <p className="text-xs font-medium text-zinc-200">
-                  Drag &amp; drop MP4 / MKV / MOV here
-                </p>
-                <label
-                  htmlFor="vod-file-input"
-                  className="inline-block mt-1.5 text-xs text-[#818CF8] hover:underline cursor-pointer font-medium"
-                >
-                  or browse local video file
-                </label>
-              </div>
-            )}
+        {uploadProgress !== null && (
+          <div className="mt-2.5 flex items-center gap-3">
+            <div className="h-1.5 flex-1 bg-[#1A1D1A] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#B8FF00] transition-all"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-mono-tabular text-[#B8FF00]">
+              Uploading {uploadProgress}%
+            </span>
           </div>
+        )}
+
+        {/* Compact Control Bar */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-zinc-400">
+              <span>Clips:</span>
+              <input
+                type="number"
+                aria-label="Clips:"
+                min={1}
+                max={20}
+                value={options.top}
+                onChange={(e) =>
+                  onChangeOptions({ ...options, top: Math.max(1, Number(e.target.value) || 8) })
+                }
+                className="w-11 px-1.5 py-1 rounded bg-[#141714] border border-[#242824] font-mono-tabular text-center text-zinc-100"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-zinc-400">
+              <span>STT:</span>
+              <select
+                aria-label="STT:"
+                value={options.whisperBackend}
+                onChange={(e) =>
+                  onChangeOptions({
+                    ...options,
+                    whisperBackend: e.target.value as WhisperBackend,
+                  })
+                }
+                className="px-2 py-1 rounded bg-[#141714] border border-[#242824] text-zinc-200"
+              >
+                <option value="auto">Auto</option>
+                <option value="api">Whisper API</option>
+                <option value="local">Local GPU/CPU</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-zinc-400">
+              <span>Encoder:</span>
+              <select
+                aria-label="Encoder:"
+                value={options.encoder}
+                onChange={(e) =>
+                  onChangeOptions({ ...options, encoder: e.target.value as EncoderMode })
+                }
+                className="px-2 py-1 rounded bg-[#141714] border border-[#242824] text-zinc-200"
+              >
+                <option value="auto">Auto</option>
+                <option value="nvenc">NVENC GPU</option>
+                <option value="qsv">Intel QSV</option>
+                <option value="amf">AMD AMF</option>
+                <option value="videotoolbox">Apple VideoToolbox</option>
+                <option value="cpu">CPU libx264</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-zinc-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={options.noChat}
+                onChange={(e) => onChangeOptions({ ...options, noChat: e.target.checked })}
+                className="rounded border-[#2A2F2A] bg-[#141714] accent-[#B8FF00]"
+              />
+              <span>No chat</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLoadSample}
+            className="text-xs text-zinc-400 hover:text-[#B8FF00] transition-colors whitespace-nowrap"
+          >
+            Load sample batch
+          </button>
         </div>
 
-        {/* URL + Campaign Options */}
-        <div className="xl:col-span-6 flex flex-col justify-between gap-3">
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="stream-url-input" className="text-xs font-medium text-zinc-300">
-                Stream URL or Local Disk Path
-              </label>
-              <span className="text-[11px] text-zinc-400 font-mono-tabular">
-                {uploadedSource
-                  ? 'Local Upload · Ready'
-                  : `${detection.label}${detection.chatReplaySupported ? ' · Chat Replay Supported' : ''}`}
-              </span>
-            </div>
-            <div className="relative flex items-center">
-              <Link2
-                className="w-4 h-4 text-zinc-500 absolute left-3 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                ref={urlInputRef}
-                id="stream-url-input"
-                type="text"
-                value={sourceInput}
-                disabled={Boolean(uploadedSource)}
-                onChange={(e) => onChangeSourceInput(e.target.value)}
-                placeholder="https://www.twitch.tv/videos/... or https://youtube.com/live/... or C:\VODs\stream.mp4"
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-md bg-[#0B0D14] border border-[#262B3D] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#6366F1] disabled:opacity-50"
-              />
-            </div>
+        {validationError && (
+          <div
+            role="alert"
+            className="mt-3 px-3 py-2 rounded-md border border-[#FF3355]/40 bg-[#FF3355]/10 text-xs text-rose-200"
+          >
+            {validationError}
+          </div>
+        )}
+      </div>
+
+      {/* Clip Style & Live 9:16 Preview Row */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        <div className="xl:col-span-8 bg-[#101210] border border-[#202420] rounded-lg p-4 space-y-4">
+          <div className="text-[11px] font-mono-tabular uppercase tracking-wider text-zinc-400 font-semibold">
+            Clip Style
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label htmlFor="opt-hook-style" className="block text-[11px] text-zinc-400 mb-1">
-                0–3s Hook Text
-              </label>
-              <select
-                id="opt-hook-style"
-                value={options.hookStyle}
-                onChange={(e) =>
-                  onChangeOptions({ ...options, hookStyle: e.target.value as HookStyle })
-                }
-                className="w-full px-2 py-1.5 text-xs rounded-md bg-[#0B0D14] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
-              >
-                <option value="kinetic_banner">Kinetic Pop Banner</option>
-                <option value="clean_top">Clean Top Plate</option>
-                <option value="minimal">Minimal Fade</option>
-                <option value="none">Off</option>
-              </select>
+          {/* HOOK (0-3S) */}
+          <div className="space-y-2">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+              Hook (0–3s)
             </div>
-
-            <div>
-              <label htmlFor="opt-zoom-punch" className="block text-[11px] text-zinc-400 mb-1">
-                Zoom Punch
-              </label>
-              <select
-                id="opt-zoom-punch"
-                value={options.zoomPunch}
-                onChange={(e) =>
-                  onChangeOptions({ ...options, zoomPunch: e.target.value as ZoomPunch })
-                }
-                className="w-full px-2 py-1.5 text-xs rounded-md bg-[#0B0D14] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
-              >
-                <option value="snap">Snap Punch</option>
-                <option value="slow_push">Slow Push</option>
-                <option value="off">Off</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="opt-hook-sfx" className="block text-[11px] text-zinc-400 mb-1">
-                Opening SFX
-              </label>
-              <select
-                id="opt-hook-sfx"
-                value={options.hookSfx}
-                onChange={(e) =>
-                  onChangeOptions({ ...options, hookSfx: e.target.value as HookSfx })
-                }
-                className="w-full px-2 py-1.5 text-xs rounded-md bg-[#0B0D14] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
-              >
-                <option value="impact_boom">Impact Boom</option>
-                <option value="whoosh_riser">Whoosh Riser</option>
-                <option value="glitch_pop">Glitch Pop</option>
-                <option value="none">Off</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="opt-layout" className="block text-[11px] text-zinc-400 mb-1">
-                9:16 Framing
-              </label>
-              <select
-                id="opt-layout"
-                value={options.layout}
-                onChange={(e) =>
-                  onChangeOptions({ ...options, layout: e.target.value as LayoutMode })
-                }
-                className="w-full px-2 py-1.5 text-xs rounded-md bg-[#0B0D14] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
-              >
-                <option value="blur">Blurred Fullscreen</option>
-                <option value="crop">Center 9:16 Crop</option>
-                <option value="split_cam">Split Cam + Game</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Always-Visible Caption Bar */}
-          <div className="rounded-md border border-[#232738] bg-[#0B0D14]/80 p-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-zinc-300">Caption Bar</span>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-zinc-500">Accent:</span>
-                {ACCENT_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    aria-label={`Select accent color ${hex}`}
-                    onClick={() => onChangeOptions({ ...options, captionAccent: hex })}
-                    style={{ backgroundColor: hex }}
-                    className={`w-3.5 h-3.5 rounded-sm border transition-transform ${
-                      options.captionAccent === hex ? 'border-white scale-115' : 'border-zinc-700'
-                    }`}
-                  />
-                ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="opt-hook-style" className="block text-[11px] text-zinc-400 mb-1">
+                  Hook text
+                </label>
+                <select
+                  id="opt-hook-style"
+                  value={options.hookStyle}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, hookStyle: e.target.value as HookStyle })
+                  }
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
+                >
+                  <option value="kinetic_banner">Kinetic Pop Banner</option>
+                  <option value="clean_top">Clean Top Plate</option>
+                  <option value="minimal">Minimal Fade</option>
+                  <option value="none">Off</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="opt-hook-sfx" className="block text-[11px] text-zinc-400 mb-1">
+                  Opening SFX
+                </label>
+                <select
+                  id="opt-hook-sfx"
+                  value={options.hookSfx}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, hookSfx: e.target.value as HookSfx })
+                  }
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
+                >
+                  <option value="impact_boom">Impact Boom</option>
+                  <option value="whoosh_riser">Whoosh Riser</option>
+                  <option value="glitch_pop">Glitch Pop</option>
+                  <option value="none">Off</option>
+                </select>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+          </div>
+
+          {/* MOTION & FRAMING */}
+          <div className="space-y-2 pt-2 border-t border-[#1B1E1B]">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+              Motion &amp; Framing
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="opt-caption-tpl" className="block text-[10px] text-zinc-400 mb-1">
-                  Caption Style
+                <label htmlFor="opt-zoom-punch" className="block text-[11px] text-zinc-400 mb-1">
+                  Zoom punch
+                </label>
+                <select
+                  id="opt-zoom-punch"
+                  value={options.zoomPunch}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, zoomPunch: e.target.value as ZoomPunch })
+                  }
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
+                >
+                  <option value="snap">Snap Punch</option>
+                  <option value="slow_push">Slow Push</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="opt-layout" className="block text-[11px] text-zinc-400 mb-1">
+                  9:16 framing
+                </label>
+                <select
+                  id="opt-layout"
+                  value={options.layout}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, layout: e.target.value as LayoutMode })
+                  }
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
+                >
+                  <option value="blur">Blurred Fullscreen</option>
+                  <option value="crop">Center 9:16 Crop</option>
+                  <option value="split_cam">Split Cam + Game</option>
+                  <option value="headline">Headline Above 16:9</option>
+                  <option value="meme">Meme Box Above 16:9</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* CAPTIONS */}
+          <div className="space-y-2.5 pt-2 border-t border-[#1B1E1B]">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+              Captions
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label htmlFor="opt-caption-tpl" className="block text-[11px] text-zinc-400 mb-1">
+                  Style
                 </label>
                 <select
                   id="opt-caption-tpl"
@@ -389,7 +450,7 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
                       captionAccent: CAPTION_TEMPLATE_META[tpl].defaultAccent,
                     });
                   }}
-                  className="w-full px-2 py-1.5 text-xs rounded bg-[#11131B] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
                 >
                   {Object.entries(CAPTION_TEMPLATE_META).map(([key, meta]) => (
                     <option key={key} value={key}>
@@ -400,7 +461,7 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
               </div>
 
               <div>
-                <label htmlFor="opt-caption-pos" className="block text-[10px] text-zinc-400 mb-1">
+                <label htmlFor="opt-caption-pos" className="block text-[11px] text-zinc-400 mb-1">
                   Position
                 </label>
                 <select
@@ -412,7 +473,7 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
                       captionPosition: e.target.value as CaptionPosition,
                     })
                   }
-                  className="w-full px-2 py-1.5 text-xs rounded bg-[#11131B] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
                 >
                   <option value="bottom">Bottom Safe</option>
                   <option value="middle">Middle Seam</option>
@@ -421,8 +482,8 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
               </div>
 
               <div>
-                <label htmlFor="opt-words-line" className="block text-[10px] text-zinc-400 mb-1">
-                  Words / Cue
+                <label htmlFor="opt-words-line" className="block text-[11px] text-zinc-400 mb-1">
+                  Words / cue
                 </label>
                 <select
                   id="opt-words-line"
@@ -433,7 +494,7 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
                       wordsPerLine: Number(e.target.value) as 2 | 3 | 4,
                     })
                   }
-                  className="w-full px-2 py-1.5 text-xs rounded bg-[#11131B] border border-[#262B3D] text-zinc-200 focus:outline-none focus:border-[#6366F1]"
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-[#0A0B0A] border border-[#242824] text-zinc-100 focus:outline-none focus:border-[#B8FF00]"
                 >
                   <option value={2}>2 words</option>
                   <option value={3}>3 words</option>
@@ -441,253 +502,357 @@ export const DropIntakePanel: React.FC<DropIntakePanelProps> = ({
                 </select>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-zinc-400">Accent</span>
+                {ACCENT_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Select accent color ${hex}`}
+                    onClick={() => onChangeOptions({ ...options, captionAccent: hex })}
+                    style={{ backgroundColor: hex }}
+                    className={`w-4 h-4 rounded-[3px] border transition-transform ${
+                      options.captionAccent === hex ? 'border-white scale-115' : 'border-[#2E332E]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 text-xs">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="flex items-center gap-1.5 text-zinc-300">
-                <span className="text-zinc-400">Clips:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={options.top}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, top: Math.max(1, Number(e.target.value) || 8) })
-                  }
-                  className="w-11 px-1.5 py-1 rounded bg-[#0B0D14] border border-[#262B3D] font-mono-tabular text-center text-zinc-100"
-                />
-              </label>
+          {/* Advanced Options Accordion */}
+          <div className="pt-1">
+            <button
+              type="button"
+              aria-expanded={showCustom}
+              onClick={() => setShowCustom((v) => !v)}
+              className="w-full px-3 py-2 rounded-md border border-[#202420] bg-[#0B0D0B] flex items-center justify-between text-xs text-zinc-300 hover:border-[#B8FF00]/50 hover:text-white transition-colors"
+            >
+              <span>Advanced options</span>
+              {showCustom ? (
+                <ChevronUp className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              )}
+            </button>
 
-              <label className="flex items-center gap-1.5 text-zinc-300">
-                <span className="text-zinc-400">STT:</span>
-                <select
-                  value={options.whisperBackend}
-                  onChange={(e) =>
-                    onChangeOptions({
-                      ...options,
-                      whisperBackend: e.target.value as WhisperBackend,
-                    })
-                  }
-                  className="px-2 py-1 rounded bg-[#0B0D14] border border-[#262B3D] text-zinc-200"
-                >
-                  <option value="auto">Auto</option>
-                  <option value="api">Whisper API</option>
-                  <option value="local">Local GPU/CPU</option>
-                </select>
-              </label>
+            {showCustom && (
+              <div className="mt-3 pt-3 border-t border-[#1E221E] space-y-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label htmlFor="opt-hook-dur" className="block text-[11px] text-zinc-400 mb-1">
+                      Hook Duration (s)
+                    </label>
+                    <input
+                      id="opt-hook-dur"
+                      type="number"
+                      step="0.2"
+                      min={1.5}
+                      max={5.0}
+                      value={options.hookDuration}
+                      onChange={(e) =>
+                        onChangeOptions({
+                          ...options,
+                          hookDuration: Math.min(5, Math.max(1.5, Number(e.target.value) || 2.8)),
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100"
+                    />
+                  </div>
 
-              <label className="flex items-center gap-1.5 text-zinc-300">
-                <span className="text-zinc-400">Encoder:</span>
-                <select
-                  value={options.encoder}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, encoder: e.target.value as EncoderMode })
-                  }
-                  className="px-2 py-1 rounded bg-[#0B0D14] border border-[#262B3D] text-zinc-200"
-                >
-                  <option value="auto">Auto</option>
-                  <option value="nvenc">NVENC GPU</option>
-                  <option value="cpu">CPU libx264</option>
-                </select>
-              </label>
-            </div>
+                  <div>
+                    <label htmlFor="opt-fps" className="block text-[11px] text-zinc-400 mb-1">
+                      Output FPS
+                    </label>
+                    <select
+                      id="opt-fps"
+                      value={options.fps}
+                      onChange={(e) =>
+                        onChangeOptions({ ...options, fps: Number(e.target.value) === 60 ? 60 : 30 })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-200"
+                    >
+                      <option value={30}>30 fps (fast)</option>
+                      <option value={60}>60 fps (smooth)</option>
+                    </select>
+                  </div>
 
-            <div className="flex items-center gap-2.5">
-              <label className="inline-flex items-center gap-1.5 text-zinc-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.noChat}
-                  onChange={(e) => onChangeOptions({ ...options, noChat: e.target.checked })}
-                  className="rounded border-[#262B3D] bg-[#0B0D14] accent-[#6366F1]"
-                />
-                <span>No chat</span>
-              </label>
+                  <div>
+                    <label htmlFor="opt-creator-tag" className="block text-[11px] text-zinc-400 mb-1">
+                      Creator Tag
+                    </label>
+                    <input
+                      id="opt-creator-tag"
+                      type="text"
+                      maxLength={32}
+                      value={options.creatorTag}
+                      onChange={(e) => onChangeOptions({ ...options, creatorTag: e.target.value })}
+                      placeholder="@channel"
+                      className="w-full px-2.5 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100 placeholder:text-zinc-500"
+                    />
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                aria-expanded={showCustom}
-                onClick={() => setShowCustom((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[#2C3147] bg-[#0B0D14] text-zinc-300 hover:text-white hover:border-[#6366F1] transition-colors whitespace-nowrap"
-              >
-                <SlidersHorizontal className="w-3 h-3 text-[#818CF8]" aria-hidden="true" />
-                <span>Customize</span>
-                {showCustom ? (
-                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-1.5 text-zinc-300">
+                      <span className="text-[11px] text-zinc-400">Clip Range:</span>
+                      <input
+                        type="number"
+                        min={8}
+                        max={60}
+                        value={options.minDur}
+                        onChange={(e) =>
+                          onChangeOptions({ ...options, minDur: Math.max(8, Number(e.target.value) || 15) })
+                        }
+                        aria-label="Min clip duration"
+                        className="w-12 px-1.5 py-1 rounded bg-[#0A0B0A] border border-[#242824] font-mono-tabular text-center text-zinc-100"
+                      />
+                      <span className="text-zinc-500">–</span>
+                      <input
+                        type="number"
+                        min={15}
+                        max={180}
+                        value={options.maxDur}
+                        onChange={(e) =>
+                          onChangeOptions({ ...options, maxDur: Math.max(15, Number(e.target.value) || 65) })
+                        }
+                        aria-label="Max clip duration"
+                        className="w-12 px-1.5 py-1 rounded bg-[#0A0B0A] border border-[#242824] font-mono-tabular text-center text-zinc-100"
+                      />
+                      <span className="text-[11px] text-zinc-500">sec</span>
+                    </label>
+
+                    <label className="flex items-center gap-1.5 text-zinc-300">
+                      <span className="text-[11px] text-zinc-400">Zoom Scale:</span>
+                      <input
+                        type="number"
+                        step="0.02"
+                        min={1.04}
+                        max={1.28}
+                        value={options.zoomIntensity}
+                        onChange={(e) =>
+                          onChangeOptions({
+                            ...options,
+                            zoomIntensity: Math.min(1.28, Math.max(1.04, Number(e.target.value) || 1.14)),
+                          })
+                        }
+                        className="w-14 px-1.5 py-1 rounded bg-[#0A0B0A] border border-[#242824] font-mono-tabular text-center text-zinc-100"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4">
+                    {options.layout === 'split_cam' && (
+                      <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(options.autoCam)}
+                          onChange={(e) => onChangeOptions({ ...options, autoCam: e.target.checked })}
+                          className="rounded border-[#2A2F2A] bg-[#0A0B0A] accent-[#B8FF00]"
+                        />
+                        <span className="text-[11px]">Auto-find person in clip</span>
+                      </label>
+                    )}
+
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={options.audioNormalize}
+                        onChange={(e) =>
+                          onChangeOptions({ ...options, audioNormalize: e.target.checked })
+                        }
+                        className="rounded border-[#2A2F2A] bg-[#0A0B0A] accent-[#B8FF00]"
+                      />
+                      <span className="text-[11px]">Normalize loudness (EBU R128)</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={options.launchMode}
+                        onChange={(e) =>
+                          onChangeOptions({ ...options, launchMode: e.target.checked })
+                        }
+                        className="rounded border-[#2A2F2A] bg-[#0A0B0A] accent-[#B8FF00]"
+                      />
+                      <span className="text-[11px]">First-Look Launch Mode</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Safe-band Watermark & Ducked Music Bed */}
+                <div className="pt-3 border-t border-[#1B1E1B] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+                      Dynamic Watermark
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="opt-wm-style" className="block text-[11px] text-zinc-400 mb-1">
+                          Placement
+                        </label>
+                        <select
+                          id="opt-wm-style"
+                          value={options.watermarkStyle}
+                          onChange={(e) =>
+                            onChangeOptions({
+                              ...options,
+                              watermarkStyle: e.target.value as WatermarkStyle,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100"
+                        >
+                          <option value="off">Off</option>
+                          <option value="drift">Drift</option>
+                          <option value="center">Center</option>
+                          <option value="low">Lower Band</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="opt-wm-size" className="block text-[11px] text-zinc-400 mb-1">
+                          Size
+                        </label>
+                        <select
+                          id="opt-wm-size"
+                          value={options.watermarkSize}
+                          onChange={(e) =>
+                            onChangeOptions({
+                              ...options,
+                              watermarkSize: e.target.value as WatermarkSize,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100"
+                        >
+                          <option value="small">Small</option>
+                          <option value="medium">Medium</option>
+                          <option value="large">Large</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="opt-wm-text" className="block text-[11px] text-zinc-400 mb-1">
+                          Watermark Text
+                        </label>
+                        <input
+                          id="opt-wm-text"
+                          type="text"
+                          maxLength={32}
+                          value={options.watermarkText}
+                          onChange={(e) =>
+                            onChangeOptions({ ...options, watermarkText: e.target.value })
+                          }
+                          placeholder={options.creatorTag || '@channel'}
+                          className="w-full px-2 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100 placeholder:text-zinc-500"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="opt-wm-opacity" className="block text-[11px] text-zinc-400 mb-1">
+                          Opacity ({Math.round(options.watermarkOpacity * 100)}%)
+                        </label>
+                        <input
+                          id="opt-wm-opacity"
+                          type="range"
+                          min={0.1}
+                          max={0.6}
+                          step={0.05}
+                          value={options.watermarkOpacity}
+                          onChange={(e) =>
+                            onChangeOptions({
+                              ...options,
+                              watermarkOpacity: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#B8FF00] mt-1.5"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+                      Background Music Bed
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="opt-music-mood" className="block text-[11px] text-zinc-400 mb-1">
+                          Music Mood
+                        </label>
+                        <select
+                          id="opt-music-mood"
+                          value={options.musicMood}
+                          onChange={(e) =>
+                            onChangeOptions({
+                              ...options,
+                              musicMood: e.target.value as MusicMood,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 text-xs rounded bg-[#0A0B0A] border border-[#242824] text-zinc-100"
+                        >
+                          <option value="none">Off</option>
+                          <option value="hype">Hype Pulse</option>
+                          <option value="emotional">Emotional Pad</option>
+                          <option value="chill">Chill Lo-Fi</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="opt-music-db" className="block text-[11px] text-zinc-400 mb-1">
+                          Bed Level ({options.musicDb} dB)
+                        </label>
+                        <input
+                          id="opt-music-db"
+                          type="range"
+                          min={-32}
+                          max={-10}
+                          step={2}
+                          value={options.musicDb}
+                          onChange={(e) =>
+                            onChangeOptions({
+                              ...options,
+                              musicDb: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#B8FF00] mt-1.5"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {options.layout === 'split_cam' && (
+                  <SplitAreaSelector
+                    camCrop={options.camCrop}
+                    gameCrop={options.gameCrop}
+                    splitRatio={options.splitRatio}
+                    previewImageUrl={previewFrameUrl}
+                    frameOffsetSec={previewOffsetSec}
+                    onStepFrame={(delta) => setPreviewOffsetSec((prev) => Math.max(0, prev + delta))}
+                    onSetFrameOffset={(sec) => setPreviewOffsetSec(Math.max(0, sec))}
+                    onChangeCamCrop={(camCrop) => onChangeOptions({ ...options, camCrop })}
+                    onChangeGameCrop={(gameCrop) => onChangeOptions({ ...options, gameCrop })}
+                    onChangeSplitRatio={(splitRatio) => onChangeOptions({ ...options, splitRatio })}
+                    onAutoDetectPerson={handleAutoDetectPerson}
+                    detectingPerson={detectingPerson}
+                    detectNote={detectNote}
+                  />
                 )}
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Live 9:16 Style Sample Card */}
-        <div className="xl:col-span-3">
-          <StyleSamplePreview options={options} previewImageUrl={previewFrameUrl} />
+        <div className="xl:col-span-4">
+          <StyleSamplePreview
+            options={options}
+            previewImageUrl={previewFrameUrl}
+            isQuestionPreset={campaign.niche === 'facts_and_figures'}
+          />
         </div>
       </div>
-
-      {/* Expanded Timing, Tag & Split-Cam Area Selector */}
-      {showCustom && (
-        <div className="mt-4 pt-4 border-t border-[#232738] space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            <div>
-              <label htmlFor="opt-hook-dur" className="block text-[11px] text-zinc-400 mb-1">
-                Hook Duration (s)
-              </label>
-              <input
-                id="opt-hook-dur"
-                type="number"
-                step="0.2"
-                min={1.5}
-                max={5.0}
-                value={options.hookDuration}
-                onChange={(e) =>
-                  onChangeOptions({
-                    ...options,
-                    hookDuration: Math.min(5, Math.max(1.5, Number(e.target.value) || 2.8)),
-                  })
-                }
-                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded bg-[#0B0D14] border border-[#262B3D] text-zinc-100"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="opt-fps" className="block text-[11px] text-zinc-400 mb-1">
-                Output FPS
-              </label>
-              <select
-                id="opt-fps"
-                value={options.fps}
-                onChange={(e) =>
-                  onChangeOptions({ ...options, fps: Number(e.target.value) === 60 ? 60 : 30 })
-                }
-                className="w-full px-2.5 py-1.5 text-xs rounded bg-[#0B0D14] border border-[#262B3D] text-zinc-200"
-              >
-                <option value={30}>30 fps (fast)</option>
-                <option value={60}>60 fps (smooth)</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="opt-creator-tag" className="block text-[11px] text-zinc-400 mb-1">
-                Creator Tag
-              </label>
-              <input
-                id="opt-creator-tag"
-                type="text"
-                maxLength={32}
-                value={options.creatorTag}
-                onChange={(e) => onChangeOptions({ ...options, creatorTag: e.target.value })}
-                placeholder="@channel"
-                className="w-full px-2.5 py-1.5 text-xs rounded bg-[#0B0D14] border border-[#262B3D] text-zinc-100 placeholder:text-zinc-500"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="flex items-center gap-1.5 text-zinc-300">
-                <span className="text-[11px] text-zinc-400">Clip Range:</span>
-                <input
-                  type="number"
-                  min={8}
-                  max={60}
-                  value={options.minDur}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, minDur: Math.max(8, Number(e.target.value) || 15) })
-                  }
-                  aria-label="Min clip duration"
-                  className="w-12 px-1.5 py-1 rounded bg-[#0B0D14] border border-[#262B3D] font-mono-tabular text-center text-zinc-100"
-                />
-                <span className="text-zinc-500">–</span>
-                <input
-                  type="number"
-                  min={15}
-                  max={180}
-                  value={options.maxDur}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, maxDur: Math.max(15, Number(e.target.value) || 65) })
-                  }
-                  aria-label="Max clip duration"
-                  className="w-12 px-1.5 py-1 rounded bg-[#0B0D14] border border-[#262B3D] font-mono-tabular text-center text-zinc-100"
-                />
-                <span className="text-[11px] text-zinc-500">sec</span>
-              </label>
-
-              <label className="flex items-center gap-1.5 text-zinc-300">
-                <span className="text-[11px] text-zinc-400">Zoom Scale:</span>
-                <input
-                  type="number"
-                  step="0.02"
-                  min={1.04}
-                  max={1.28}
-                  value={options.zoomIntensity}
-                  onChange={(e) =>
-                    onChangeOptions({
-                      ...options,
-                      zoomIntensity: Math.min(1.28, Math.max(1.04, Number(e.target.value) || 1.14)),
-                    })
-                  }
-                  className="w-14 px-1.5 py-1 rounded bg-[#0B0D14] border border-[#262B3D] font-mono-tabular text-center text-zinc-100"
-                />
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4">
-              {options.layout === 'split_cam' && (
-                <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(options.autoCam)}
-                    onChange={(e) => onChangeOptions({ ...options, autoCam: e.target.checked })}
-                    className="rounded border-[#262B3D] bg-[#0B0D14] accent-[#6366F1]"
-                  />
-                  <span className="text-[11px]">Auto-find person in clip</span>
-                </label>
-              )}
-
-              <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.audioNormalize}
-                  onChange={(e) => onChangeOptions({ ...options, audioNormalize: e.target.checked })}
-                  className="rounded border-[#262B3D] bg-[#0B0D14] accent-[#6366F1]"
-                />
-                <span className="text-[11px]">Normalize loudness (EBU R128)</span>
-              </label>
-            </div>
-          </div>
-
-          {options.layout === 'split_cam' && (
-            <SplitAreaSelector
-              camCrop={options.camCrop}
-              gameCrop={options.gameCrop}
-              splitRatio={options.splitRatio}
-              previewImageUrl={previewFrameUrl}
-              frameOffsetSec={previewOffsetSec}
-              onStepFrame={(delta) => setPreviewOffsetSec((prev) => Math.max(0, prev + delta))}
-              onSetFrameOffset={(sec) => setPreviewOffsetSec(Math.max(0, sec))}
-              onChangeCamCrop={(camCrop) => onChangeOptions({ ...options, camCrop })}
-              onChangeGameCrop={(gameCrop) => onChangeOptions({ ...options, gameCrop })}
-              onChangeSplitRatio={(splitRatio) => onChangeOptions({ ...options, splitRatio })}
-              onAutoDetectPerson={handleAutoDetectPerson}
-              detectingPerson={detectingPerson}
-              detectNote={detectNote}
-            />
-          )}
-        </div>
-      )}
-
-      {validationError && (
-        <div
-          role="alert"
-          className="mt-3 px-3 py-2 rounded-md border border-rose-500/40 bg-rose-950/30 text-xs text-rose-300"
-        >
-          {validationError}
-        </div>
-      )}
     </section>
   );
 };

@@ -103,6 +103,13 @@ test('buildClipperArgs passes Variety Gaming preset, split_cam crops, caption te
       wordsPerLine: 2,
       audioNormalize: true,
       creatorTag: '@gamer',
+      watermarkStyle: 'drift',
+      watermarkText: '@gamer_wm',
+      watermarkOpacity: 0.3,
+      watermarkSize: 'large',
+      musicMood: 'hype',
+      musicDb: -20,
+      launchMode: true,
       noChat: false,
       fullDownload: false,
     },
@@ -117,6 +124,12 @@ test('buildClipperArgs passes Variety Gaming preset, split_cam crops, caption te
   assert.equal(args[args.indexOf('--words-per-line') + 1], '2');
   assert.equal(args[args.indexOf('--fps') + 1], '60');
   assert.equal(args[args.indexOf('--creator-tag') + 1], '@gamer');
+  assert.equal(args[args.indexOf('--watermark-style') + 1], 'drift');
+  assert.equal(args[args.indexOf('--watermark-text') + 1], '@gamer_wm');
+  assert.equal(args[args.indexOf('--watermark-size') + 1], 'large');
+  assert.equal(args[args.indexOf('--music-mood') + 1], 'hype');
+  assert.equal(args[args.indexOf('--music-db') + 1], '-20');
+  assert.ok(args.includes('--launch-mode'));
   assert.ok(args.includes('--auto-cam'));
   assert.ok(args.includes('--audio-normalize'));
   assert.ok(args.includes('--resume-render'));
@@ -133,4 +146,15 @@ test('clampCropRect bounds crop boxes within 0..1 frame safely', () => {
 test('formatSeconds formats short and multi-hour timestamps stably', () => {
   assert.equal(formatSeconds(65), '01:05');
   assert.equal(formatSeconds(3661), '01:01:01');
+});
+
+test('DEFAULT_CAMPAIGNS includes built-in Facts, Figures & Q&A Reveals preset', () => {
+  const factsPreset = DEFAULT_CAMPAIGNS.find((c) => c.id === 'facts_and_figures');
+  assert.ok(factsPreset);
+  assert.equal(factsPreset.niche, 'facts_and_figures');
+  assert.equal(factsPreset.builtIn, true);
+  assert.equal(factsPreset.zoomPunch, 'slow_push');
+  assert.equal(factsPreset.hookSfx, 'whoosh_riser');
+  assert.ok(factsPreset.extraHype.includes('percent'));
+  assert.ok(factsPreset.extraHype.includes('billion'));
 });

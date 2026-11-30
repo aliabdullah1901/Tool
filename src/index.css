@@ -2,14 +2,15 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #090a0f;
-  --bg-surface: #11131b;
-  --bg-elevated: #171a24;
-  --border-hairline: #232738;
-  --text-primary: #f4f5f7;
-  --text-secondary: #9ca3af;
-  --accent-primary: #6366f1;
-  --accent-hover: #4f46e5;
+  --bg-canvas: #080908;
+  --bg-surface: #0f110f;
+  --bg-elevated: #161916;
+  --border-hairline: #222622;
+  --text-primary: #f5f7f5;
+  --text-secondary: #8c928c;
+  --accent-primary: #b8ff00;
+  --accent-hover: #ccff33;
+  --accent-crimson: #ff3355;
 }
 
 @layer base {
@@ -17,16 +18,14 @@
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: "Inter", "Public Sans", system-ui, -apple-system, sans-serif;
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
     letter-spacing: 0.005em;
     -webkit-font-smoothing: antialiased;
   }
 
-  h1,
-  h2,
-  h3,
   .font-display {
-    font-family: "Outfit", "Inter", system-ui, -apple-system, sans-serif;
+    font-family: "Anton", "Impact", system-ui, sans-serif;
+    letter-spacing: 0.02em;
     text-wrap: balance;
   }
 
@@ -34,6 +33,17 @@
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
+}
+
+.lime-striped-bar {
+  background-color: #b8ff00;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #b8ff00 0px,
+    #b8ff00 9px,
+    #82b300 9px,
+    #82b300 18px
+  );
 }
 
 @keyframes hook-pop {
@@ -69,6 +79,16 @@
   }
 }
 
+@keyframes wm-drift {
+  0%,
+  100% {
+    transform: translate(-18px, 0);
+  }
+  50% {
+    transform: translate(18px, 6px);
+  }
+}
+
 .animate-hook-pop {
   animation: hook-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -81,10 +101,15 @@
   animation: zoom-punch-push 2200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.animate-wm-drift {
+  animation: wm-drift 6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-hook-pop,
   .animate-zoom-snap,
-  .animate-zoom-push {
+  .animate-zoom-push,
+  .animate-wm-drift {
     animation: none !important;
   }
 }

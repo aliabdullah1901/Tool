@@ -728,6 +728,211 @@ class TestMultiPlatformGpuAndScrollStoppers(unittest.TestCase):
                 self.assertGreaterEqual(cv_out["cam_crop"]["w"], 0.24)
                 self.assertGreaterEqual(cv_out["cam_crop"]["h"], 0.34)
 
+    def test_facts_and_figures_preset_and_payoff_ass(self):
+        ctx = clipper.build_campaign_context("facts_and_figures")
+        self.assertEqual(ctx["preset"]["name"], "Facts, Figures & Q&A Reveals")
+        self.assertEqual(ctx["preset"]["zoom_punch"], "slow_push")
+        self.assertEqual(ctx["preset"]["hook_sfx"], "whoosh_riser")
+        self.assertIn("payoff_text", ctx["system_prompt"])
+        self.assertIsNotNone(ctx["hype_re"].search("Actually 40 percent cost $4 billion"))
+
+        with tempfile.TemporaryDirectory() as td:
+            ass_path = Path(td) / "qa.ass"
+            clip = {
+                "start": 0.0,
+                "end": 20.0,
+                "hook_text": "WHY DO 90% MISS THIS?",
+                "payoff_text": "ANSWER: ONLY 3% PASSED",
+            }
+            sents = [{
+                "s": 0.2,
+                "e": 19.5,
+                "words": [
+                    {"s": 0.2, "e": 0.6, "w": "Why"},
+                    {"s": 0.7, "e": 1.1, "w": "only"},
+                    {"s": 18.2, "e": 19.0, "w": "three"},
+                    {"s": 19.0, "e": 19.5, "w": "percent"},
+                ],
+            }]
+            clipper.make_ass(
+                ass_path,
+                clip,
+                sents,
+                origin=0.0,
+                hook_style="kinetic_banner",
+                hook_duration=3.0,
+            )
+            txt = ass_path.read_text(encoding="utf-8")
+            self.assertIn("WHY DO 90% MISS THIS?", txt)
+            self.assertIn("ANSWER: ONLY 3% PASSED", txt)
+            # Payoff reveals in final 2.6s -> 17.40 to 20.00
+            self.assertIn("Dialogue: 1,0:00:17.40,0:00:20.00,Hook", txt)
+
+    def test_headline_meme_watermark_reactions_music_and_encoders(self):
+        # Headline & Meme FFmpeg vertical filter chains
+        fc_head = clipper.build_render_filter(
+            layout="headline", has_audio=True, zoom_punch="snap",
+            has_sfx=True, zoom_at=10.5, has_music=True, music_db=-20.0
+        )
+        self.assertIn("pad=1080:1920:0:700:color=black", fc_head)
+        self.assertIn("between(t,10.50,11.05)", fc_head)
+        self.assertIn("adelay=10500|10500", fc_head)
+        self.assertIn("sidechaincompress", fc_head)
+        self.assertIn("volume=-20.0dB", fc_head)
+
+        fc_meme = clipper.build_render_filter(layout="meme", has_audio=False, zoom_punch="off", has_music=True)
+        self.assertIn("pad=1080:1920:0:720:color=black", fc_meme)
+
+        self.assertEqual(clipper.encoder_attempt_order("qsv"), ["qsv"])
+        self.assertEqual(clipper.encoder_attempt_order("amf"), ["amf"])
+        self.assertEqual(clipper.encoder_attempt_order("videotoolbox"), ["videotoolbox"])
+        self.assertEqual(clipper.encoder_attempt_order("cpu"), [])
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            ass_path = d / "headline.ass"
+            clip = {
+                "start": 0.0,
+                "end": 22.0,
+                "headline": "HE LOST A *NO-HIT* RUN",
+                "reactions": [{"t": 5.0, "text": "WHAT?!"}],
+            }
+            sents = [{"s": 0.5, "e": 3.0, "words": [{"s": 0.5, "e": 0.9, "w": "bro"}]}]
+            clipper.make_ass(
+                ass_path, clip, sents, origin=0.0, layout="headline",
+                watermark_style="drift", watermark_text="@clipforge",
+                watermark_opacity=0.25, watermark_size="large"
+            )
+            txt = ass_path.read_text(encoding="utf-8")
+            self.assertIn("Style: Watermark,Segoe UI,48", txt)
+            self.assertIn("Style: Headline", txt)
+            self.assertIn(r"\move(240,1100,840,1150)", txt)
+            self.assertIn(r"\c&H005533FF}NO-HIT", txt)
+            self.assertIn("Dialogue: 3,0:00:05.00,0:00:06.35,React", txt)
+
+            meme_ass = d / "meme.ass"
+            clipper.make_ass(meme_ass, clip, sents, origin=0.0, layout="meme")
+            self.assertIn("Dialogue: 2,0:00:00.00,0:00:22.00,MemeBox", meme_ass.read_text(encoding="utf-8"))
+
+            bed = clipper.generate_music_bed("hype", d / "bed.wav", duration=2.0)
+            self.assertTrue(bed.exists())
+            self.assertGreater(bed.stat().st_size, 10000)
+
+    def test_brain_seo_snap_launch_mode_and_bot_filter(self):
+        ctx = clipper.build_campaign_context("variety_gaming_rage", launch_mode=True)
+        self.assertIn("First-Look Launch Mode", ctx["system_prompt"])
+
+        win = [
+            {"s": 100.0, "e": 110.0, "t": "No way he misses right there.", "words": []},
+            {"s": 110.5, "e": 122.0, "t": "Wait that actually ended the whole run!", "words": []},
+        ]
+        snapped = clipper._snap_clip_from_llm_dict({
+            "clip": {
+                "title": "Zero HP *Tragedy*",
+                "category": "rage",
+                "hook_start": 100.0,
+                "clip_end": 122.0,
+                "score": 9,
+                "hook_text": "NO *WAY*",
+                "headline": "ZERO HP *TRAGEDY*",
+                "payoff_t": 112.0,
+                "reactions": [{"t": 111.0, "text": "RIP"}],
+                "brain": {"scroll_stop": 9, "emotion": 10, "surprise": 9, "humor": 8,
+                          "clarity": 9, "payoff": 9, "talkability": 8, "shareability": 9, "rewatch": 9},
+                "social_caption": "Wait for the last second 😭",
+                "hashtags": ["#gaming", "shorts"],
+                "tags": ["gaming", "boss fight"],
+                "sensitive": True,
+                "sensitive_reason": "Loud scream",
+            }
+        }, win, peak=110)
+        self.assertIsNotNone(snapped)
+        self.assertTrue(snapped["banger"])
+        self.assertEqual(snapped["brain"]["emotion"], 10)
+        self.assertEqual(snapped["payoff_t"], 12.0)
+        self.assertEqual(snapped["reactions"], [{"t": 11.0, "text": "RIP"}])
+        self.assertEqual(snapped["hashtags"], ["gaming", "shorts"])
+        self.assertTrue(snapped["sensitive"])
+        self.assertEqual(snapped["review_status"], "pending")
+
+        # Verify Twitch chat GQL skips Nightbot/StreamElements bots
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            edges = (
+                [{"cursor": "b1", "node": {"contentOffsetSeconds": 10, "commenter": {"login": "Nightbot"}}}] * 30
+                + [{"cursor": "u1", "node": {"contentOffsetSeconds": 20, "commenter": {"login": "real_viewer"}}}] * 60
+            )
+            fake_resp = mock.MagicMock()
+            fake_resp.read.return_value = json.dumps({
+                "data": {"video": {"comments": {"edges": edges, "pageInfo": {"hasNextPage": False}}}}
+            }).encode("utf-8")
+            fake_resp.__enter__.return_value = fake_resp
+            with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+                counts = clipper.fetch_twitch_chat_counts(
+                    "https://www.twitch.tv/videos/777888999", work, duration=100, timeout=10
+                )
+            self.assertIsNotNone(counts)
+            self.assertEqual(int(counts[10]), 0)
+            self.assertEqual(int(counts[20]), 60)
+
+    def test_log_fixes_gpu_auto_and_batch_null_rescue(self):
+        # 1. Auto encoder attempts all GPU families before CPU fallback
+        self.assertEqual(
+            clipper.encoder_attempt_order("auto"),
+            ["nvenc", "qsv", "amf", "videotoolbox", "vaapi"],
+        )
+
+        # 2. ytdlp_cmd passes --js-runtimes node when node exists on PATH
+        with mock.patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}" if name in ("yt-dlp", "node") else None):
+            cmd = clipper.ytdlp_cmd()
+        self.assertIn("--js-runtimes", cmd)
+        self.assertIn("node", cmd)
+
+        # 3. fetch_section avoids CPU transcoding (--force-keyframes-at-cuts) and disables HTTP keepalive reuse
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            seen_cmds = []
+            exp_a = max(0, 10 - clipper.SECTION_PAD)
+            exp_b = 20 + clipper.SECTION_PAD + 1
+
+            def fake_run(c, **_kw):
+                seen_cmds.append(c)
+                sec = work / f"sec01_{exp_a}_{exp_b}.mp4"
+                sec.write_bytes(b"mp4data" * 50)
+
+            with mock.patch.object(clipper, "run", side_effect=fake_run):
+                out_path, base_s = clipper.fetch_section("https://youtu.be/abc", {"start": 10, "end": 20}, work, 1)
+            self.assertTrue(out_path.name.startswith("sec01_"))
+            self.assertEqual(base_s, float(exp_a))
+            self.assertNotIn("--force-keyframes-at-cuts", seen_cmds[0])
+            self.assertTrue(any("-http_persistent 0" in str(tok) for tok in seen_cmds[0]))
+
+        # 4. judge_peaks_batch rescues null batch item using single-peak judge_peak for small local LLMs
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            sents = [
+                {"s": 95.0, "e": 100.0, "t": "No way that boss hit me through the wall right there.", "words": []},
+                {"s": 100.5, "e": 106.0, "t": "Wait what just happened to my entire health bar!", "words": []},
+                {"s": 295.0, "e": 302.0, "t": "Wait did he actually drop a secret legendary key right there.", "words": []},
+                {"s": 302.5, "e": 308.0, "t": "Oh my god that actually saved the whole run let us go!", "words": []},
+            ]
+            batch_reply = {
+                "results": [
+                    {"peak_index": 1, "clip": {"title": "Boss Bug", "hook_start": 95.0, "clip_end": 106.0, "score": 8}},
+                    {"peak_index": 2, "clip": None},
+                ]
+            }
+            single_reply = {"clip": {"title": "Rescued Drop", "hook_start": 295.0, "clip_end": 308.0, "score": 9}}
+            with mock.patch.object(clipper, "llm_call", side_effect=[(batch_reply, True), (single_reply, True)]) as m_llm:
+                res, made_api = clipper.judge_peaks_batch(
+                    mock.Mock(), "qwen2.5:3b-instruct", [(100, 3.0), (300, 4.0)], sents,
+                    work=work, min_dur=15, max_dur=65,
+                )
+            self.assertTrue(made_api)
+            self.assertEqual(m_llm.call_count, 2)
+            self.assertEqual(res[100][0]["title"], "Boss Bug")
+            self.assertEqual(res[300][0]["title"], "Rescued Drop")
+
 
 if __name__ == "__main__":
     unittest.main()

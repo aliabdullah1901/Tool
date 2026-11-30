@@ -190,7 +190,7 @@ export const SplitAreaSelector: React.FC<SplitAreaSelectorProps> = ({
   };
 
   return (
-    <div className="bg-[#0B0D14] border border-[#232738] rounded-lg p-4 space-y-3">
+    <div className="bg-[#0A0B0A] border border-[#222622] rounded-lg p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold text-zinc-100">
@@ -207,7 +207,7 @@ export const SplitAreaSelector: React.FC<SplitAreaSelectorProps> = ({
               type="button"
               disabled={detectingPerson}
               onClick={() => void onAutoDetectPerson()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded border border-[#6366F1]/60 bg-[#6366F1]/15 text-[#A5B4FC] hover:bg-[#6366F1]/25 disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded border border-[#B8FF00]/55 bg-[#B8FF00]/12 text-[#B8FF00] hover:bg-[#B8FF00]/22 disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <ScanFace className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{detectingPerson ? 'Scanning...' : 'Auto-Find Person'}</span>
@@ -225,7 +225,7 @@ export const SplitAreaSelector: React.FC<SplitAreaSelectorProps> = ({
               max={50}
               value={Math.round(splitRatio * 100)}
               onChange={(e) => onChangeSplitRatio(Number(e.target.value) / 100)}
-              className="w-24 accent-[#6366F1]"
+              className="w-24 accent-[#B8FF00]"
             />
             <span className="font-mono-tabular text-zinc-200 w-9 text-right">
               {Math.round(splitRatio * 100)}%
@@ -445,7 +445,7 @@ export const SplitAreaSelector: React.FC<SplitAreaSelectorProps> = ({
           </button>
 
           {detectNote && (
-            <div className="text-[11px] text-[#A5B4FC] bg-[#6366F1]/10 border border-[#6366F1]/30 rounded px-2.5 py-1.5">
+            <div className="text-[11px] text-[#B8FF00] bg-[#B8FF00]/10 border border-[#B8FF00]/30 rounded px-2.5 py-1.5">
               {detectNote}
             </div>
           )}

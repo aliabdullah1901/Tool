@@ -174,6 +174,28 @@ CAMPAIGN_PRESETS = {
         "zoom_punch": "slow_push",
         "hook_sfx": "whoosh_riser",
     },
+    "facts_and_figures": {
+        "name": "Facts, Figures & Q&A Reveals",
+        "guidance": (
+            "Niche focus: Facts, Figures, Data Breakdowns, & Curiosity-Gap Question/Answer Reveals.\n"
+            "- Prioritize self-contained clips that open with an intriguing QUESTION or surprising STATISTIC at hook_start "
+            "and deliver the concrete ANSWER, number, or reveal right before clip_end.\n"
+            "- Frame hook_text as a bold 3-6 word opening QUESTION (e.g. 'WHY DO 90% FAIL THIS?' or 'HOW MUCH DID IT COST?').\n"
+            "- Also provide payoff_text (max 6 words) summarizing the closing answer/figure for the final 2.5s "
+            "(e.g. 'ANSWER: $4.2 BILLION' or 'TRUTH: ONLY 3% PASSED').\n"
+            "- Never cut clip_end before the actual answer or final figure is spoken."
+        ),
+        "extra_hype": [
+            "did you know", "percent", "billion", "million", "actually",
+            "turns out", "reason", "answer", "fact", "number", "why", "secret",
+        ],
+        "min_dur": 18,
+        "max_dur": 65,
+        "min_score": 7,
+        "hook_style": "kinetic_banner",
+        "zoom_punch": "slow_push",
+        "hook_sfx": "whoosh_riser",
+    },
     "custom": {
         "name": "Custom Campaign Brief",
         "guidance": "Niche focus: Custom Creator Campaign. Pick crisp self-contained high-retention vertical moments.",
@@ -188,24 +210,54 @@ CAMPAIGN_PRESETS = {
 }
 
 
-def build_system_prompt(guidance=""):
+BOT_IGNORE_USERS = {
+    "nightbot",
+    "streamelements",
+    "moobot",
+    "fossabot",
+    "wizebot",
+    "streamlabs",
+    "soundalerts",
+    "sery_bot",
+}
+
+
+def build_system_prompt(guidance="", launch_mode=False):
     extra = f"\n{guidance.strip()}\n" if guidance and guidance.strip() else "\n"
+    launch_note = (
+        "- First-Look Launch Mode: the creator is covering fresh releases, launches, or early-access reveals; "
+        "value curiosity, clean explanations, and genuine first-impression reactions generously.\n"
+        if launch_mode
+        else ""
+    )
     return (
         "You are an expert short-form video editor (YouTube Shorts / TikTok / Reels) for livestream clips "
-        "(gaming, reactions, podcasts, IRL, commentary, or events).\n"
+        "(gaming, reactions, podcasts, IRL, commentary, facts/Q&A, or events).\n"
         "You receive a transcript excerpt around an audio/chat spike. Find the single best standalone clip in it "
-        "and rate it honestly from 1 to 10.\n"
+        "and rate it honestly from 1 to 10 across 9 viral dimensions.\n"
         f"{extra}"
         "Rules:\n"
+        f"{launch_note}"
         "- Pick the strongest self-contained moment (15 to 75 seconds) with a clear opening hook "
-        "(reaction, bold claim, funny line, tension, or surprise) and a clean ending payoff.\n"
+        "(reaction, bold claim, intriguing question, funny line, tension, or surprise) and a clean ending payoff or answer.\n"
+        "- Wrap the 1-2 highest-punch words inside hook_text or headline with *asterisks* (e.g. 'NO *WAY* THIS WORKED').\n"
         "- Always return a clip candidate with an honest score unless the excerpt is pure silence/noise or "
         "fewer than ~12 seconds of intelligible speech.\n"
         "- Score honestly: 9-10 viral standout, 7-8 strong clip, 5-6 decent/watchable, 1-4 weak/filler.\n"
         "- Use ONLY the start times / end times shown in the transcript lines.\n\n"
         "Respond with ONLY JSON:\n"
-        '{"clip": {"title": str, "category": str, "hook_start": float, "clip_end": float, "score": int,\n'
-        '"hook_text": "max 6 words, punchy scroll-stopping text for first 3s", "why": str, "editing_tip": str}}\n'
+        '{"clip": {"title": str, "category": str, "hook_start": float, "clip_end": float, "score": int, '
+        '"hook_text": "max 6 words punchy hook (use *word* for emphasis)", '
+        '"headline": "optional 1-2 line news/meme headline (use *word* for highlight)", '
+        '"payoff_text": "optional max 6 words closing answer/reveal for final 2.5s", '
+        '"premise": "1 short sentence setup", "mood": "funny|hype|emotional|scary|chill", "theme": "short_slug", '
+        '"banger": bool, "sensitive": bool, "sensitive_reason": str, "payoff_t": float, '
+        '"reactions": [{"t": float, "text": "1-3 WORDS"}], '
+        '"brain": {"scroll_stop": int, "emotion": int, "surprise": int, "humor": int, "clarity": int, '
+        '"payoff": int, "talkability": int, "shareability": int, "rewatch": int}, '
+        '"social_caption": "IG/TikTok caption <=90 chars", "description": "YouTube Shorts description", '
+        '"hashtags": ["gaming", "shorts"], "tags": ["kw1", "kw2"], '
+        '"why": str, "editing_tip": str}}\n'
         'or {"clip": null}'
     )
 
@@ -216,7 +268,7 @@ def build_hype_regex(extra_words=None):
     return re.compile(rf"\b({joined})\b", re.I)
 
 
-def build_campaign_context(niche="variety_gaming_rage", campaign_json_path=None):
+def build_campaign_context(niche="variety_gaming_rage", campaign_json_path=None, launch_mode=False):
     preset = dict(CAMPAIGN_PRESETS.get(niche, CAMPAIGN_PRESETS["variety_gaming_rage"]))
     if campaign_json_path and Path(campaign_json_path).is_file():
         custom = json.loads(Path(campaign_json_path).read_text(encoding="utf-8"))
@@ -224,7 +276,7 @@ def build_campaign_context(niche="variety_gaming_rage", campaign_json_path=None)
                   "hook_style", "zoom_punch", "hook_sfx"):
             if k in custom and custom[k] not in (None, ""):
                 preset[k] = custom[k]
-    prompt = build_system_prompt(preset.get("guidance", ""))
+    prompt = build_system_prompt(preset.get("guidance", ""), launch_mode=launch_mode)
     phash = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:6]
     hype_re = build_hype_regex(preset.get("extra_hype"))
     return {
@@ -245,21 +297,28 @@ def run(cmd, **kw):
 
 
 def ytdlp_cmd():
-    """Return command prefix to invoke yt-dlp from PATH, active venv, or python -m yt_dlp."""
+    """Return command prefix to invoke yt-dlp with JS runtime support when Node is available."""
+    base = None
     exe_name = "yt-dlp.exe" if os.name == "nt" else "yt-dlp"
     sibling = Path(sys.executable).resolve().parent / exe_name
     if sibling.is_file():
-        return [str(sibling)]
-    found = shutil.which("yt-dlp")
-    if found:
-        return [found]
-    try:
-        import importlib.util
-        if importlib.util.find_spec("yt_dlp") is not None:
-            return [sys.executable, "-m", "yt_dlp"]
-    except Exception:
-        pass
-    return ["yt-dlp"]
+        base = [str(sibling)]
+    else:
+        found = shutil.which("yt-dlp")
+        if found:
+            base = [found]
+        else:
+            try:
+                import importlib.util
+                if importlib.util.find_spec("yt_dlp") is not None:
+                    base = [sys.executable, "-m", "yt_dlp"]
+            except Exception:
+                pass
+    if base is None:
+        base = ["yt-dlp"]
+    if shutil.which("node"):
+        return [*base, "--js-runtimes", "node"]
+    return base
 
 
 def hms(t):
@@ -778,7 +837,9 @@ def get_source(src, work, full):
         video = work / "source.mp4"
         if not video.exists():
             print(f"[1] Downloading FULL video ({plat}; use lite mode to save space)...")
-            run([*ytdlp_cmd(), "-f", "bv*[height<=1080]+ba/b[height<=1080]/best[height<=1080]/b",
+            run([*ytdlp_cmd(),
+                 "-f", "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]/best[height<=1080]/b",
+                 "--downloader-args", "ffmpeg_i:-http_persistent 0 -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2",
                  "--merge-output-format", "mp4",
                  "-o", str(work / "source.%(ext)s"), src])
         return {"url": src, "audio": video, "video": video, "platform": plat}
@@ -826,7 +887,7 @@ def fetch_twitch_chat_counts(url, work, duration, timeout=45):
                     "query($videoID: ID!, $cursor: String, $contentOffsetSeconds: Int) {"
                     "  video(id: $videoID) {"
                     "    comments(after: $cursor, contentOffsetSeconds: $contentOffsetSeconds) {"
-                    "      edges { cursor node { contentOffsetSeconds } }"
+                    "      edges { cursor node { contentOffsetSeconds commenter { login } } }"
                     "      pageInfo { hasNextPage }"
                     "    }"
                     "  }"
@@ -845,7 +906,11 @@ def fetch_twitch_chat_counts(url, work, duration, timeout=45):
                 if not edges:
                     break
                 for ed in edges:
-                    sec = int((ed.get("node") or {}).get("contentOffsetSeconds") or 0)
+                    node = ed.get("node") or {}
+                    login = str(((node.get("commenter") or {}).get("login") or "")).strip().lower()
+                    if login in BOT_IGNORE_USERS:
+                        continue
+                    sec = int(node.get("contentOffsetSeconds") or 0)
                     if 0 <= sec <= duration:
                         offsets.append(sec)
                 cursor = edges[-1].get("cursor")
@@ -928,7 +993,18 @@ def get_chat_counts(url, work, duration, timeout=45):
             try:
                 d = json.loads(line)["replayChatItemAction"]
                 sec = int(d["videoOffsetTimeMsec"]) // 1000
-                if any("addChatItemAction" in a for a in d.get("actions", [])) and 0 <= sec <= duration:
+                actions = d.get("actions", [])
+                if not any("addChatItemAction" in a for a in actions) or not (0 <= sec <= duration):
+                    continue
+                is_bot = False
+                for a in actions:
+                    item = ((a.get("addChatItemAction") or {}).get("item") or {})
+                    msg_r = item.get("liveChatTextMessageRenderer") or item.get("liveChatPaidMessageRenderer") or {}
+                    author = str(((msg_r.get("authorName") or {}).get("simpleText") or "")).strip().lower()
+                    if author in BOT_IGNORE_USERS:
+                        is_bot = True
+                        break
+                if not is_bot:
                     counts[sec] += 1
                     n += 1
             except Exception:
@@ -1476,8 +1552,78 @@ def _snap_clip_from_llm_dict(data, win, peak, min_dur=MIN_DUR, max_dur=MAX_DUR):
         c.setdefault("why", "")
         c.setdefault("editing_tip", "")
         c.setdefault("hook_text", "")
-        c.update(start=start_sec, end=end_sec, hook_line=hs["t"], peak=peak,
-                 llm_score=int(float(c.get("score", 0))))
+        c.setdefault("payoff_text", "")
+        c.setdefault("headline", "")
+        c.setdefault("premise", "")
+        mood = str(c.get("mood") or "hype").lower().strip()
+        if mood not in ("funny", "hype", "emotional", "scary", "chill"):
+            mood = "hype"
+        c["mood"] = mood
+        c["theme"] = slugify(c.get("theme") or c.get("category") or "highlight")
+
+        raw_brain = c.get("brain") if isinstance(c.get("brain"), dict) else {}
+        llm_int = int(float(c.get("score", 0)))
+        brain_keys = (
+            "scroll_stop", "emotion", "surprise", "humor", "clarity",
+            "payoff", "talkability", "shareability", "rewatch",
+        )
+        brain = {}
+        for bk in brain_keys:
+            try:
+                brain[bk] = max(0, min(10, int(round(float(raw_brain.get(bk, max(1, min(10, llm_int))))))))
+            except Exception:
+                brain[bk] = max(1, min(10, llm_int))
+        c["brain"] = brain
+        brain_avg = sum(brain.values()) / max(1, len(brain))
+        c["banger"] = bool(c.get("banger")) or llm_int >= 9 or brain_avg >= 8.5
+        c["sensitive"] = bool(c.get("sensitive", False))
+        c["sensitive_reason"] = str(c.get("sensitive_reason") or "").strip()
+
+        try:
+            payoff_t = float(c.get("payoff_t") or 0.0)
+            if payoff_t > dur:
+                payoff_t = max(0.0, payoff_t - start_sec)
+            c["payoff_t"] = round(max(0.0, min(dur - 0.8, payoff_t)), 2) if payoff_t > 0.5 else 0.0
+        except Exception:
+            c["payoff_t"] = 0.0
+
+        clean_reactions = []
+        if isinstance(c.get("reactions"), list):
+            for rx in c["reactions"][:4]:
+                if isinstance(rx, dict) and rx.get("text"):
+                    try:
+                        rt = float(rx.get("t", 0.0))
+                        if rt > dur:
+                            rt = max(0.0, rt - start_sec)
+                        if 0.5 <= rt <= dur - 0.8:
+                            clean_reactions.append({
+                                "t": round(rt, 2),
+                                "text": str(rx["text"]).strip().upper()[:24],
+                            })
+                    except Exception:
+                        continue
+        c["reactions"] = clean_reactions
+
+        plain_title = re.sub(r"\*([^*]+)\*", r"\1", str(c["title"])).strip()
+        raw_cap = str(c.get("social_caption") or c.get("hook_text") or hs["t"] or plain_title).strip()
+        raw_cap = re.sub(r"\*([^*]+)\*", r"\1", raw_cap)
+        c["social_caption"] = raw_cap[:90]
+
+        raw_tags = c.get("tags") if isinstance(c.get("tags"), list) else []
+        c["tags"] = [str(t).strip() for t in raw_tags if str(t).strip()][:15] or [
+            str(c["category"] or "gaming"), "shorts", "livestream", "viral"
+        ]
+        raw_hashes = c.get("hashtags") if isinstance(c.get("hashtags"), list) else []
+        cleaned_hashes = [re.sub(r"[^a-zA-Z0-9_]", "", str(h).lstrip("#")).lower() for h in raw_hashes]
+        cleaned_hashes = [h for h in cleaned_hashes if h][:8] or [
+            re.sub(r"[^a-zA-Z0-9_]", "", str(c["category"] or "gaming")).lower() or "gaming", "shorts"
+        ]
+        c["hashtags"] = cleaned_hashes
+        if not str(c.get("description") or "").strip():
+            c["description"] = f"{c.get('premise') or c.get('why') or plain_title}\n\n" + " ".join(f"#{h}" for h in cleaned_hashes)
+        c.setdefault("review_status", "pending")
+
+        c.update(start=start_sec, end=end_sec, hook_line=hs["t"], peak=peak, llm_score=llm_int)
         return c
     except Exception as e:
         print(f"      bad clip fields from LLM ({e}); skipping")
@@ -1569,14 +1715,24 @@ def judge_peaks_batch(client, model, items, sents, reasoning="", work=None, reju
                     pass
 
     for idx, (peak, strength, win) in enumerate(pending, 1):
-        if idx in parsed_by_idx:
-            entry_data = parsed_by_idx[idx]
+        entry_data = parsed_by_idx.get(idx)
+        snapped = (
+            _snap_clip_from_llm_dict(entry_data, win, peak, min_dur=min_dur, max_dur=max_dur)
+            if entry_data is not None
+            else None
+        )
+        if snapped is not None:
             if work is not None:
                 cf = work / f"llm_{slugify(model)}_{ph}_{int(peak)}.json"
                 cf.write_text(json.dumps(entry_data, ensure_ascii=False), encoding="utf-8")
-            results[peak] = (_snap_clip_from_llm_dict(entry_data, win, peak, min_dur=min_dur, max_dur=max_dur), True, True)
+            results[peak] = (snapped, True, True)
+        elif entry_data is not None and len(pending) == 1:
+            if work is not None:
+                cf = work / f"llm_{slugify(model)}_{ph}_{int(peak)}.json"
+                cf.write_text(json.dumps(entry_data, ensure_ascii=False), encoding="utf-8")
+            results[peak] = (None, True, True)
         else:
-            # Individual fallback only when batch JSON succeeded but omitted this peak
+            # Small/local models often drop or null one item inside multi-peak batches; rescue via single-peak call
             results[peak] = judge_peak(
                 client, model, peak, sents, strength, reasoning=reasoning,
                 work=work, rejudge=rejudge, system_prompt=system_prompt,
@@ -1639,6 +1795,23 @@ def ass_clean(s):
     return s.replace("\\", "").replace("{", "").replace("}", "").replace("\n", " ")
 
 
+def ass_format_markup(raw, base_color="&H00FFFFFF", accent_color="&H005533FF"):
+    """Highlight *asterisk-wrapped* keywords using ASS override tags cleanly."""
+    text = ass_clean(str(raw or ""))
+    if "*" not in text:
+        return text
+    parts = re.split(r"(\*[^*]+\*)", text)
+    out = []
+    for p in parts:
+        if len(p) >= 2 and p.startswith("*") and p.endswith("*"):
+            inner = p[1:-1]
+            if inner:
+                out.append(rf"{{\c{accent_color}}}{inner}{{\c{base_color}}}")
+        elif p:
+            out.append(p)
+    return "".join(out)
+
+
 def make_ass(
     path,
     clip,
@@ -1651,11 +1824,18 @@ def make_ass(
     words_per_line=3,
     hook_duration=2.8,
     creator_tag="",
+    layout="blur",
+    watermark_style="off",
+    watermark_text="",
+    watermark_opacity=0.25,
+    watermark_size="medium",
 ):
-    """Build pro-grade ASS captions with active word-by-word highlight & clean plate hook."""
+    """Build pro-grade ASS captions with active speaker highlight, headline/meme cards, beat reactions, and dynamic watermark."""
     words = [w for s in sents for w in s["words"] if origin - 0.1 <= w["s"] <= clip["end"] + 0.1]
     accent_ass = hex_to_ass_color(caption_accent or "#FFE600", "00")
+    crimson_ass = hex_to_ass_color("#FF3355", "00")
     white_ass = "&H00FFFFFF"
+    dark_ass = "&H0008090C"
 
     pos = str(caption_position or "bottom").lower()
     if pos == "middle":
@@ -1708,6 +1888,9 @@ def make_ass(
         active_color = accent_ass
         pop_active = True
 
+    wm_size_key = str(watermark_size or "medium").lower()
+    wm_fs = 26 if wm_size_key == "small" else (48 if wm_size_key == "large" else 36)
+
     head = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n\n"
         "[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,"
@@ -1715,24 +1898,78 @@ def make_ass(
         "Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
         f"{cap_style}\n"
         f"Style: Hook,Segoe UI,64,{accent_ass},{accent_ass},&HE0090B10,&HCC090B10,-1,0,0,0,100,100,1.0,0,3,16,0,8,64,64,170,1\n"
+        f"Style: Headline,Arial Black,66,{white_ass},{crimson_ass},&H0008090C,&H80000000,-1,0,0,0,100,100,0.8,0,1,3,1,5,72,72,0,1\n"
+        f"Style: MemeBox,Arial Black,56,{dark_ass},{crimson_ass},&H00F4F4F5,&H00F4F4F5,-1,0,0,0,100,100,0.4,0,3,26,0,5,72,72,0,1\n"
+        f"Style: React,Arial Black,56,{accent_ass},{white_ass},&HE0090B10,&H99090B10,-1,0,0,0,100,100,0.8,0,3,14,0,5,64,64,0,1\n"
+        f"Style: Watermark,Segoe UI,{wm_fs},&H00FFFFFF,&H00FFFFFF,&H80000000,&H00000000,-1,0,0,0,100,100,1.2,0,1,2,1,5,44,44,44,1\n"
         "Style: Tag,Segoe UI,32,&H99FFFFFF,&H99FFFFFF,&H80000000,&H00000000,-1,0,0,0,100,100,0.5,0,1,2,1,9,44,44,54,1\n\n"
         "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
     )
     ev = []
+    clip_len = max(2.0, float(clip.get("end", 0)) - float(origin))
     hd = max(1.2, min(6.0, float(hook_duration or 2.8)))
-    hook = ass_clean(str(clip.get("hook_text", ""))).upper()
-    if hook and hook_style != "none":
-        if hook_style == "kinetic_banner":
-            anim = r"{\an8\fscx86\fscy86\t(0,140,\fscx104\fscy104)\t(140,250,\fscx100\fscy100)\fad(40,180)}"
-        elif hook_style == "minimal":
-            anim = r"{\an8\fs56\fad(120,180)}"
-        else:
-            anim = r"{\an8\fad(60,150)}"
-        ev.append(f"Dialogue: 1,{ass_time(0)},{ass_time(hd)},Hook,,0,0,0,,{anim}{hook}")
+
+    if layout in ("headline", "meme"):
+        banner_raw = str(clip.get("headline") or clip.get("hook_text") or clip.get("title") or "").strip().upper()
+        if banner_raw:
+            if layout == "headline":
+                banner_fmt = ass_format_markup(banner_raw, base_color=white_ass, accent_color=crimson_ass)
+                ev.append(rf"Dialogue: 2,{ass_time(0)},{ass_time(clip_len)},Headline,,0,0,0,,{{\an5\pos(540,420)}}{banner_fmt}")
+            else:
+                banner_fmt = ass_format_markup(banner_raw, base_color=dark_ass, accent_color=crimson_ass)
+                ev.append(rf"Dialogue: 2,{ass_time(0)},{ass_time(clip_len)},MemeBox,,0,0,0,,{{\an5\pos(540,410)}}{banner_fmt}")
+    else:
+        hook_raw = str(clip.get("hook_text", "")).strip().upper()
+        if hook_raw and hook_style != "none":
+            hook_fmt = ass_format_markup(hook_raw, base_color=accent_ass, accent_color=crimson_ass)
+            if hook_style == "kinetic_banner":
+                anim = r"{\an8\fscx86\fscy86\t(0,140,\fscx104\fscy104)\t(140,250,\fscx100\fscy100)\fad(40,180)}"
+            elif hook_style == "minimal":
+                anim = r"{\an8\fs56\fad(120,180)}"
+            else:
+                anim = r"{\an8\fad(60,150)}"
+            ev.append(f"Dialogue: 1,{ass_time(0)},{ass_time(hd)},Hook,,0,0,0,,{anim}{hook_fmt}")
+
+    payoff = ass_format_markup(str(clip.get("payoff_text", "")).strip().upper(), base_color=accent_ass, accent_color=white_ass)
+    if payoff and clip_len >= 4.0:
+        p_start = max(hd + 0.3, clip_len - 2.6)
+        if clip_len - p_start >= 1.0:
+            p_anim = r"{\an8\fscx90\fscy90\t(0,140,\fscx103\fscy103)\t(140,240,\fscx100\fscy100)\fad(80,150)}"
+            ev.append(f"Dialogue: 1,{ass_time(p_start)},{ass_time(clip_len)},Hook,,0,0,0,,{p_anim}{payoff}")
+
+    # Beat reactions at exact key seconds
+    reactions = clip.get("reactions") or []
+    for rx in reactions:
+        if isinstance(rx, dict) and rx.get("text"):
+            try:
+                rt = float(rx.get("t", 0.0))
+            except Exception:
+                continue
+            if 0.4 <= rt <= clip_len - 0.6:
+                r_end = min(clip_len, rt + 1.35)
+                r_txt = ass_clean(str(rx["text"]).strip().upper())
+                ev.append(
+                    rf"Dialogue: 3,{ass_time(rt)},{ass_time(r_end)},React,,0,0,0,,"
+                    rf"{{\an5\pos(540,760)\fscx86\fscy86\t(0,120,\fscx108\fscy108)\t(120,220,\fscx100\fscy100)\fad(60,150)}}{r_txt}"
+                )
+
+    # Dynamic watermark layer (kept in middle safe zone, separate from corner creator_tag)
+    wm_st = str(watermark_style or "off").lower()
+    wm_txt = ass_clean(str(watermark_text or creator_tag or "").strip())
+    if wm_st != "off" and wm_txt:
+        op = max(0.10, min(0.60, float(watermark_opacity or 0.25)))
+        alpha_byte = max(0, min(240, int(round((1.0 - op) * 255))))
+        alpha_hex = f"{alpha_byte:02X}"
+        if wm_st == "drift":
+            wm_tag = rf"{{\an5\1a&H{alpha_hex}&\3a&H{alpha_hex}&\move(240,1100,840,1150)}}"
+        elif wm_st == "low":
+            wm_tag = rf"{{\an5\1a&H{alpha_hex}&\3a&H{alpha_hex}&\pos(540,1380)}}"
+        else:  # center
+            wm_tag = rf"{{\an5\1a&H{alpha_hex}&\3a&H{alpha_hex}&\pos(540,1114)}}"
+        ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(clip_len)},Watermark,,0,0,0,,{wm_tag}{wm_txt}")
 
     tag_clean = ass_clean(str(creator_tag or "").strip())
     if tag_clean:
-        clip_len = max(2.0, float(clip.get("end", 0)) - float(origin))
         ev.append(f"Dialogue: 2,{ass_time(0)},{ass_time(clip_len)},Tag,,0,0,0,,{tag_clean}")
 
     step = max(1, min(6, int(words_per_line or 3)))
@@ -1792,6 +2029,42 @@ def generate_hook_sfx(kind, out_wav, sample_rate=48000):
             val = 0.35 * env * (1.0 if math.sin(2 * math.pi * freq * t) >= 0 else -1.0)
         s16 = max(-32767, min(32767, int(val * 32767)))
         pcm += s16.to_bytes(2, "little", signed=True) * 2  # stereo
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(pcm))
+    return Path(out_wav)
+
+
+def generate_music_bed(mood, out_wav, duration=65.0, sample_rate=48000):
+    """Locate custom workspace/music/<mood>/ track or synthesize a clean harmonic background bed."""
+    if not mood or mood == "none":
+        return None
+    music_dir = Path(__file__).resolve().parent / "workspace" / "music" / str(mood).lower()
+    if music_dir.is_dir():
+        for ext in ("*.mp3", "*.wav", "*.m4a", "*.ogg"):
+            found = next(music_dir.glob(ext), None)
+            if found is not None and found.is_file():
+                return found
+
+    dur = max(10.0, min(180.0, float(duration or 65.0)))
+    n_samples = int(sample_rate * dur)
+    pcm = bytearray()
+    if mood == "hype":
+        freqs = (110.0, 164.81, 220.0)
+    elif mood == "emotional":
+        freqs = (130.81, 164.81, 196.0)
+    else:  # chill
+        freqs = (146.83, 174.61, 220.0)
+    for i in range(n_samples):
+        t = i / sample_rate
+        pulse = (0.75 + 0.25 * math.sin(2 * math.pi * (2.0 if mood == "hype" else 0.5) * t))
+        sig = sum(math.sin(2 * math.pi * f * t) for f in freqs) / len(freqs)
+        fade_in = min(1.0, t / 1.5)
+        val = 0.18 * fade_in * pulse * sig
+        s16 = max(-32767, min(32767, int(val * 32767)))
+        pcm += s16.to_bytes(2, "little", signed=True) * 2
     with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
@@ -2057,8 +2330,11 @@ def build_render_filter(
     split_ratio=0.38,
     zoom_intensity=1.14,
     audio_normalize=False,
+    zoom_at=0.0,
+    has_music=False,
+    music_db=-22.0,
 ):
-    """Build deterministic A/V-sync-locked FFmpeg filter_complex with StreamLadder split-cam & zoom punch."""
+    """Build deterministic A/V-sync-locked FFmpeg filter_complex with StreamLadder split-cam, headline/meme canvas, payoff zoom, & ducked music."""
     vnorm = f"[0:v]fps={int(fps or 30)},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[vn]"
     if layout == "split_cam":
         cam = parse_crop_rect(cam_crop, DEFAULT_CAM_CROP)
@@ -2080,6 +2356,10 @@ def build_render_filter(
             f"crop=1080:{bot_h}:(iw-1080)/2:(ih-{bot_h})/2,setsar=1[vgame];"
             "[vcam][vgame]vstack=inputs=2[v0]"
         )
+    elif layout == "headline":
+        vlayout = "[vn]scale=1080:-2:flags=lanczos,pad=1080:1920:0:700:color=black[v0]"
+    elif layout == "meme":
+        vlayout = "[vn]scale=1080:-2:flags=lanczos,pad=1080:1920:0:720:color=black[v0]"
     elif layout == "crop":
         vlayout = "[vn]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[v0]"
     else:
@@ -2092,8 +2372,15 @@ def build_render_filter(
 
     zi = max(1.04, min(1.30, float(zoom_intensity or 1.14)))
     delta = round(zi - 1.0, 4)
+    za = max(0.0, float(zoom_at or 0.0))
     if zoom_punch == "snap":
-        zexpr = f"if(lt(t,0.45),{zi:.3f}-{delta:.3f}*(t/0.45),1.0)"
+        if za > 0.5:
+            zexpr = (
+                f"if(lt(t,0.45),{zi:.3f}-{delta:.3f}*(t/0.45),"
+                f"if(between(t,{za:.2f},{za + 0.55:.2f}),{zi:.3f}-{delta:.3f}*((t-{za:.2f})/0.55),1.0))"
+            )
+        else:
+            zexpr = f"if(lt(t,0.45),{zi:.3f}-{delta:.3f}*(t/0.45),1.0)"
         vzoom = (f"[v0]crop=w='trunc(1080/({zexpr})/2)*2':h='trunc(1920/({zexpr})/2)*2':"
                  f"x='(iw-ow)/2':y='(ih-oh)/2',scale=1080:1920:eval=frame:flags=bilinear[vz]")
         vin = "[vz]"
@@ -2115,17 +2402,39 @@ def build_render_filter(
     else:
         anorm = "anullsrc=r=48000:cl=stereo[abase]"
 
+    audio_chains = [anorm]
+    cur_label = "[abase]"
+    next_in_idx = 1
+
     if has_sfx:
-        sfx_in = "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.85[asfx]"
-        amix = "[abase][asfx]amix=inputs=2:duration=first:normalize=0[aout]"
-        acomp = ";".join([anorm, sfx_in, amix])
-    else:
-        acomp = anorm.replace("[abase]", "[aout]")
+        delay_ms = int(round(za * 1000)) if za > 0.5 else 0
+        delay_f = f",adelay={delay_ms}|{delay_ms}" if delay_ms > 0 else ""
+        sfx_in = f"[{next_in_idx}:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.85{delay_f}[asfx]"
+        audio_chains.append(sfx_in)
+        next_in_idx += 1
+        amix_out = "[amix1]" if has_music else "[aout]"
+        audio_chains.append(f"{cur_label}[asfx]amix=inputs=2:duration=first:normalize=0{amix_out}")
+        cur_label = amix_out
+
+    if has_music:
+        mdb = max(-36.0, min(-8.0, float(music_db or -22.0)))
+        if has_audio:
+            audio_chains.append(f"{cur_label}asplit=2[avoice][asc]")
+            audio_chains.append(f"[{next_in_idx}:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={mdb:.1f}dB[amus]")
+            audio_chains.append("[amus][asc]sidechaincompress=threshold=0.04:ratio=6:attack=40:release=350[aduck]")
+            audio_chains.append("[avoice][aduck]amix=inputs=2:duration=first:normalize=0[aout]")
+        else:
+            audio_chains.append(f"[{next_in_idx}:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume={mdb:.1f}dB[amus]")
+            audio_chains.append(f"{cur_label}[amus]amix=inputs=2:duration=first:normalize=0[aout]")
+        cur_label = "[aout]"
+    elif not has_sfx:
+        audio_chains[0] = audio_chains[0].replace("[abase]", "[aout]")
 
     parts = [vnorm, vlayout]
     if vzoom:
         parts.append(vzoom)
-    parts.extend([vcaps, acomp])
+    parts.append(vcaps)
+    parts.extend(audio_chains)
     return ";".join(parts)
 
 
@@ -2138,9 +2447,11 @@ def fetch_section(url, clip, work, n):
         return cached.resolve(), float(a)
     for old in work.glob(f"sec{n:02d}*"):
         old.unlink()
-    run([*ytdlp_cmd(), "-f", "bv*[height<=1080]+ba/b[height<=1080]/best[height<=1080]/b",
+    run([*ytdlp_cmd(),
+         "-f", "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]/best[height<=1080]/b",
+         "--downloader-args", "ffmpeg_i:-http_persistent 0 -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2",
          "--merge-output-format", "mp4",
-         "--download-sections", f"*{a}-{b}", "--force-keyframes-at-cuts",
+         "--download-sections", f"*{a}-{b}",
          "-o", str(work / f"sec{n:02d}_{a}_{b}.%(ext)s"), url])
     f = next((p for p in work.glob(f"sec{n:02d}_{a}_{b}.*") if p.suffix not in (".part", ".ytdl")), None)
     if f is None:
@@ -2162,6 +2473,79 @@ def run_ffmpeg_checked(cmd, cwd):
         tail = " | ".join(chosen)
         raise RuntimeError(tail or f"ffmpeg exited with code {res.returncode}")
     return res
+
+
+ENCODER_PRESETS = {
+    "nvenc": [
+        ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-pix_fmt", "yuv420p"],
+        ["-c:v", "h264_nvenc", "-preset", "medium", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-pix_fmt", "yuv420p"],
+        ["-c:v", "h264_nvenc", "-preset", "fast", "-cq", "22", "-pix_fmt", "yuv420p"],
+    ],
+    "qsv": [
+        ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "21", "-pix_fmt", "yuv420p"],
+    ],
+    "amf": [
+        ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "20", "-qp_p", "22", "-pix_fmt", "yuv420p"],
+    ],
+    "videotoolbox": [
+        ["-c:v", "h264_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p"],
+    ],
+    "vaapi": [
+        ["-vaapi_device", "/dev/dri/renderD128", "-c:v", "h264_vaapi", "-qp", "20"],
+    ],
+}
+
+_HW_ENCODER_PROBE_CACHE = None
+
+
+def probe_working_hw_encoders():
+    """Return list of hardware encoder family names verified via 1-frame FFmpeg test."""
+    global _HW_ENCODER_PROBE_CACHE
+    if _HW_ENCODER_PROBE_CACHE is not None:
+        return list(_HW_ENCODER_PROBE_CACHE)
+    working = []
+    try:
+        enc_res = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=6)
+        enc_txt = enc_res.stdout or ""
+    except Exception:
+        enc_txt = ""
+    codec_map = {
+        "nvenc": "h264_nvenc",
+        "qsv": "h264_qsv",
+        "amf": "h264_amf",
+        "videotoolbox": "h264_videotoolbox",
+        "vaapi": "h264_vaapi",
+    }
+    for hw, codec in codec_map.items():
+        if codec not in enc_txt:
+            continue
+        if hw == "vaapi" and not Path("/dev/dri/renderD128").exists():
+            continue
+        try:
+            test_cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-frames:v", "1"]
+            if hw == "vaapi":
+                test_cmd += ["-vaapi_device", "/dev/dri/renderD128", "-vf", "format=nv12,hwupload", "-c:v", codec]
+            else:
+                test_cmd += ["-c:v", codec]
+            test_cmd += ["-f", "null", "-"]
+            r = subprocess.run(test_cmd, capture_output=True, text=True, timeout=8)
+            if r.returncode == 0:
+                working.append(hw)
+        except Exception:
+            pass
+    _HW_ENCODER_PROBE_CACHE = working
+    return list(working)
+
+
+def encoder_attempt_order(encoder="auto"):
+    enc = str(encoder or "auto").lower()
+    if enc == "cpu":
+        return []
+    if enc == "auto":
+        return ["nvenc", "qsv", "amf", "videotoolbox", "vaapi"]
+    if enc in ENCODER_PRESETS:
+        return [enc]
+    return []
 
 
 def render(
@@ -2188,6 +2572,13 @@ def render(
     audio_normalize=False,
     fps=30,
     creator_tag="",
+    watermark_style="off",
+    watermark_text="",
+    watermark_opacity=0.25,
+    watermark_size="medium",
+    music_mood="none",
+    music_db=-22.0,
+    require_gpu=False,
 ):
     d = out_dir / f"clip{n:02d}"
     d.mkdir(parents=True, exist_ok=True)
@@ -2208,8 +2599,17 @@ def render(
         words_per_line=words_per_line,
         hook_duration=hook_duration,
         creator_tag=creator_tag,
+        layout=layout,
+        watermark_style=watermark_style,
+        watermark_text=watermark_text,
+        watermark_opacity=watermark_opacity,
+        watermark_size=watermark_size,
     )
     sfx_path = generate_hook_sfx(hook_sfx, d / "hook_sfx.wav") if hook_sfx and hook_sfx != "none" else None
+    music_path = generate_music_bed(music_mood, d / "music_bed.wav", duration=clip_dur + 2.0) if music_mood and music_mood != "none" else None
+    zoom_at = float(clip.get("payoff_t") or 0.0)
+    if zoom_at >= clip_dur - 0.8:
+        zoom_at = 0.0
 
     fc = build_render_filter(
         layout=layout,
@@ -2222,6 +2622,9 @@ def render(
         split_ratio=split_ratio,
         zoom_intensity=zoom_intensity,
         audio_normalize=audio_normalize,
+        zoom_at=zoom_at,
+        has_music=music_path is not None,
+        music_db=music_db,
     )
 
     slug = re.sub(r"[^a-z0-9]+", "_", str(clip.get("title") or "clip").lower()).strip("_")[:40] or "clip"
@@ -2238,6 +2641,8 @@ def render(
     inputs = in_seek + ["-i", str(video)] + out_seek
     if sfx_path is not None:
         inputs += ["-i", str(sfx_path)]
+    if music_path is not None:
+        inputs += ["-stream_loop", "-1", "-i", str(music_path)]
 
     base_cmd = ["ffmpeg", "-y", "-v", "error"] + inputs + [
         "-t", f"{clip_dur:.3f}",
@@ -2248,34 +2653,50 @@ def render(
     tail = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(tmp_out)]
 
     cpu_enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
-    nvenc_tries = [
-        ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-pix_fmt", "yuv420p"],
-        ["-c:v", "h264_nvenc", "-preset", "medium", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-pix_fmt", "yuv420p"],
-        ["-c:v", "h264_nvenc", "-preset", "fast", "-cq", "22", "-pix_fmt", "yuv420p"],
-    ]
-
     rendered = False
-    if encoder in ("auto", "nvenc"):
-        last_err = None
-        for gpu_enc in nvenc_tries:
+    used_encoder = "cpu:libx264"
+    last_err = None
+    hw_order = encoder_attempt_order(encoder)
+    for hw in hw_order:
+        if hw == "vaapi" and not Path("/dev/dri/renderD128").exists():
+            continue
+        for gpu_enc in ENCODER_PRESETS[hw]:
             try:
-                run_ffmpeg_checked(base_cmd + gpu_enc + tail, cwd=d)
+                cmd_enc = list(gpu_enc)
+                cmd_base = list(base_cmd)
+                if hw == "vaapi":
+                    va_idx = cmd_enc.index("-vaapi_device")
+                    dev = cmd_enc.pop(va_idx + 1)
+                    cmd_enc.pop(va_idx)
+                    cmd_base = ["ffmpeg", "-y", "-v", "error", "-vaapi_device", dev] + inputs + [
+                        "-t", f"{clip_dur:.3f}",
+                        "-filter_complex", fc.replace("[v]", "[v_pre]") + ";[v_pre]format=nv12,hwupload[v]",
+                        "-map", "[v]", "-map", "[aout]",
+                        "-r", str(int(fps or 30)),
+                    ]
+                run_ffmpeg_checked(cmd_base + cmd_enc + tail, cwd=d)
                 rendered = True
+                used_encoder = f"gpu:{gpu_enc[1]}"
+                print(f"      rendered on GPU ({gpu_enc[1]})")
                 break
             except Exception as e:
                 last_err = e
                 low_e = str(e).lower()
                 if "driver does not support" in low_e or "nvenc api version" in low_e or "no nvenc capable" in low_e:
                     break
-        if not rendered:
-            if encoder == "nvenc":
-                if tmp_out.exists():
-                    tmp_out.unlink()
-                raise RuntimeError(f"NVENC failed: {last_err}")
-            print(f"      NVENC failed ({str(last_err)[:240]}), using CPU encoder instead")
+        if rendered:
+            break
+
+    if hw_order and not rendered:
+        if encoder != "auto" or require_gpu:
+            if tmp_out.exists():
+                tmp_out.unlink()
+            raise RuntimeError(f"GPU encoding required ({encoder}), failed: {last_err}")
+        print(f"      Hardware encoder unavailable ({str(last_err)[:200]}), using CPU libx264 instead")
 
     if not rendered:
         run_ffmpeg_checked(base_cmd + cpu_enc + tail, cwd=d)
+        used_encoder = "cpu:libx264"
 
     if not tmp_out.is_file() or tmp_out.stat().st_size < 4096:
         raise RuntimeError("FFmpeg produced an empty output file")
@@ -2283,6 +2704,7 @@ def render(
     bak = create_render_backup(out, out_dir)
     if bak is not None:
         clip["backup_file"] = str(bak)
+    clip["render_encoder"] = used_encoder
     os.replace(str(tmp_out), str(out))
     return out
 
@@ -2300,10 +2722,11 @@ def rerender_single_clip(out_dir, clip_index, overrides_path=None, encoder="auto
     if overrides_path and Path(overrides_path).is_file():
         ov = json.loads(Path(overrides_path).read_text(encoding="utf-8"))
         for k in (
-            "start", "end", "hook_text", "hook_style", "zoom_punch", "hook_sfx", "layout", "title",
-            "caption_template", "caption_position", "caption_accent", "words_per_line",
+            "start", "end", "hook_text", "payoff_text", "headline", "hook_style", "zoom_punch", "hook_sfx", "layout",
+            "title", "caption_template", "caption_position", "caption_accent", "words_per_line",
             "hook_duration", "zoom_intensity", "cam_crop", "game_crop", "split_ratio",
-            "audio_normalize", "creator_tag",
+            "audio_normalize", "creator_tag", "watermark_style", "watermark_text", "watermark_opacity",
+            "watermark_size", "music_mood", "music_db", "payoff_t", "reactions",
         ):
             if k in ov and ov[k] is not None:
                 clip[k] = ov[k]
@@ -2353,6 +2776,12 @@ def rerender_single_clip(out_dir, clip_index, overrides_path=None, encoder="auto
         split_ratio=clip.get("split_ratio", 0.38),
         audio_normalize=bool(clip.get("audio_normalize", False)),
         creator_tag=clip.get("creator_tag", ""),
+        watermark_style=clip.get("watermark_style", "off"),
+        watermark_text=clip.get("watermark_text", ""),
+        watermark_opacity=clip.get("watermark_opacity", 0.25),
+        watermark_size=clip.get("watermark_size", "medium"),
+        music_mood=clip.get("music_mood", "none"),
+        music_db=clip.get("music_db", -22.0),
     )
     clip["file"] = str(out)
     clip["range"] = f"{hms(clip['start'])} - {hms(clip['end'])}"
@@ -2382,10 +2811,11 @@ def main():
     ap.add_argument("--stt-workers", type=int, default=2, help="parallel uploads when --whisper-backend api")
     ap.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto",
                     help="local transcription device (auto = GPU, falls back to CPU)")
-    ap.add_argument("--encoder", choices=["auto", "nvenc", "cpu"], default="auto",
-                    help="video encoder (auto = NVIDIA NVENC, falls back to CPU)")
+    ap.add_argument("--encoder", choices=["auto", "nvenc", "qsv", "amf", "videotoolbox", "vaapi", "cpu"], default="auto",
+                    help="video encoder (auto = hardware NVENC/QSV/AMF/VideoToolbox/VAAPI, falls back to CPU)")
+    ap.add_argument("--require-gpu", action="store_true", help="fail instead of falling back to CPU libx264")
     ap.add_argument("--language", default=None, help="e.g. en (skips language detection)")
-    ap.add_argument("--layout", choices=["blur", "crop", "split_cam"], default="blur")
+    ap.add_argument("--layout", choices=["blur", "crop", "split_cam", "headline", "meme"], default="blur")
     ap.add_argument("--cam-crop", default="0.02,0.62,0.24,0.34", help="normalized facecam x,y,w,h for split_cam")
     ap.add_argument("--game-crop", default="0.14,0.0,0.72,1.0", help="normalized gameplay x,y,w,h for split_cam")
     ap.add_argument("--split-ratio", type=float, default=0.38, help="top facecam height ratio (0.25..0.55)")
@@ -2408,6 +2838,13 @@ def main():
     ap.add_argument("--words-per-line", type=int, default=3, help="caption words per cue (1..6)")
     ap.add_argument("--audio-normalize", action="store_true", help="apply EBU R128 loudness normalization")
     ap.add_argument("--creator-tag", default="", help="optional subtle @handle corner tag")
+    ap.add_argument("--watermark-style", choices=["off", "drift", "center", "low"], default="off")
+    ap.add_argument("--watermark-text", default="", help="dynamic safe-band watermark text")
+    ap.add_argument("--watermark-opacity", type=float, default=0.25, help="watermark opacity (0.10..0.60)")
+    ap.add_argument("--watermark-size", choices=["small", "medium", "large"], default="medium")
+    ap.add_argument("--music-mood", choices=["none", "hype", "emotional", "chill"], default="none")
+    ap.add_argument("--music-db", type=float, default=-22.0, help="background music bed dB (-36..-8)")
+    ap.add_argument("--launch-mode", action="store_true", help="score first-look / launch coverage generously")
     ap.add_argument("--rerender-clip", type=int, default=0, help="re-render a single clip index from clips.json")
     ap.add_argument("--restore-backup", type=int, default=0, help="restore prior backup render for clip index")
     ap.add_argument("--resume-render", action="store_true", help="resume unfinished clips from clips.json cache")
@@ -2441,7 +2878,7 @@ def main():
     cam_crop = parse_crop_rect(args.cam_crop, DEFAULT_CAM_CROP)
     game_crop = parse_crop_rect(args.game_crop, DEFAULT_GAME_CROP)
 
-    campaign = build_campaign_context(args.niche, args.campaign_json)
+    campaign = build_campaign_context(args.niche, args.campaign_json, launch_mode=args.launch_mode)
     preset = campaign["preset"]
     min_score = args.min_score if args.min_score > 0 else int(preset.get("min_score", 7))
     min_dur = int(preset.get("min_dur", MIN_DUR))
@@ -2561,6 +2998,12 @@ def main():
                     c["split_ratio"] = args.split_ratio
                     c["audio_normalize"] = args.audio_normalize
                     c["creator_tag"] = args.creator_tag
+                    c["watermark_style"] = args.watermark_style
+                    c["watermark_text"] = args.watermark_text
+                    c["watermark_opacity"] = args.watermark_opacity
+                    c["watermark_size"] = args.watermark_size
+                    c["music_mood"] = args.music_mood
+                    c["music_db"] = args.music_db
                     clips.append(c)
                     print(f"    [{g_idx}/{len(peaks)}] {hms(p)} kept: {c['title']} (llm {c['llm_score']}, signal {c['signal']})")
                 else:
@@ -2633,6 +3076,13 @@ def main():
                 audio_normalize=bool(c.get("audio_normalize", args.audio_normalize)),
                 fps=args.fps,
                 creator_tag=c.get("creator_tag", args.creator_tag),
+                watermark_style=c.get("watermark_style", args.watermark_style),
+                watermark_text=c.get("watermark_text", args.watermark_text),
+                watermark_opacity=c.get("watermark_opacity", args.watermark_opacity),
+                watermark_size=c.get("watermark_size", args.watermark_size),
+                music_mood=c.get("music_mood", args.music_mood),
+                music_db=c.get("music_db", args.music_db),
+                require_gpu=args.require_gpu,
             )
             c["file"] = str(out_path)
         except Exception as e:
@@ -2647,6 +3097,7 @@ def main():
                     f"  {c['range']} (~{c['end'] - c['start']:.0f}s)  category: {c.get('category', '')}\n"
                     f"  hook: \"{c.get('hook_line', '')}\"\n  on-screen: {c.get('hook_text', '')}\n"
                     f"  scroll-stopper: {c.get('hook_style')} / {c.get('zoom_punch')} / {c.get('hook_sfx')} | tpl={c.get('caption_template')}\n"
+                    f"  ig/tiktok: {c.get('social_caption', '')}\n"
                     f"  why: {c.get('why', '')}\n  tip: {c.get('editing_tip', '')}\n\n")
     print(f"[DONE] finished in {time.time() - t_start:.1f}s -> see {out_dir}/clips.txt")
 

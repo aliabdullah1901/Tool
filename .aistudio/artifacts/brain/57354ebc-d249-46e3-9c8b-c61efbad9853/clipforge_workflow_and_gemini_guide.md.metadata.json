@@ -1,0 +1,5 @@
+{
+  "summary": "Complete end-to-end architecture and code workflow diagram of ClipForge (React UI, Express backend, Python 6-stage clipper.py pipeline), paired with a breakdown of the latest Gemini 4 models and @google/genai / Interactions / Decisions API methods compared against the current clipper.py integration.",
+  "updatedAt": "2026-11-25T14:30:44.015534902Z",
+  "userFacing": true
+}

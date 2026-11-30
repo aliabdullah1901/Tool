@@ -9,7 +9,10 @@ import type {
   CampaignPreset,
   ClipCandidate,
   ClipJob,
+  DoctorCheck,
   JobOptions,
+  ReviewStatus,
+  SystemDoctorReport,
   SystemStatus,
 } from './src/shared/types';
 import {
@@ -22,6 +25,9 @@ import {
   parseClipperStage,
   SAMPLE_VARIETY_CLIPS,
 } from './src/utils/clipForge';
+import { JobStore } from './src/utils/jobStore';
+import { formatSocialCaptionPack } from './src/utils/seoExport';
+import { createDirectorRouter } from './src/server/directorRoutes';
 
 const execFileAsync = promisify(execFile);
 const ROOT_DIR = process.cwd();
@@ -55,17 +61,21 @@ function loadCampaigns(): CampaignPreset[] {
     writeJsonSafe(CAMPAIGNS_FILE, DEFAULT_CAMPAIGNS);
     return [...DEFAULT_CAMPAIGNS];
   }
+  const existingIds = new Set(saved.map((c) => c.id));
+  const missingBuiltIns = DEFAULT_CAMPAIGNS.filter((c) => !existingIds.has(c.id));
+  if (missingBuiltIns.length > 0) {
+    const merged = [...saved, ...missingBuiltIns];
+    writeJsonSafe(CAMPAIGNS_FILE, merged);
+    return merged;
+  }
   return saved;
 }
 
-function loadJobs(): ClipJob[] {
-  const jobs = readJsonSafe<ClipJob[]>(JOBS_FILE, []);
-  return Array.isArray(jobs) ? jobs : [];
-}
-
-function saveJobs(jobs: ClipJob[]): void {
-  writeJsonSafe(JOBS_FILE, jobs.slice(0, 40));
-}
+const jobStore = new JobStore({
+  filePath: JOBS_FILE,
+  maxJobs: 100,
+  flushDelayMs: 120,
+});
 
 async function commandExists(cmd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
   try {
@@ -183,6 +193,126 @@ async function probeSystem(): Promise<SystemStatus> {
   };
 }
 
+async function runSystemDoctor(): Promise<SystemDoctorReport> {
+  const sys = await probeSystem();
+  const [encOut, cvCheck, fwCheck] = await Promise.all([
+    commandExists('ffmpeg', ['-hide_banner', '-encoders']),
+    sys.pythonCmd
+      ? commandExists(sys.pythonCmd, ['-c', 'import cv2; print(cv2.__version__)'])
+      : Promise.resolve({ ok: false, stdout: '' }),
+    sys.pythonCmd
+      ? commandExists(sys.pythonCmd, ['-c', 'import faster_whisper; print("ok")'])
+      : Promise.resolve({ ok: false, stdout: '' }),
+  ]);
+
+  const encText = encOut.stdout || '';
+  const hwList: string[] = [];
+  if (sys.nvencOk) hwList.push('h264_nvenc');
+  if (encText.includes('h264_qsv')) hwList.push('h264_qsv');
+  if (encText.includes('h264_amf')) hwList.push('h264_amf');
+  if (encText.includes('h264_videotoolbox')) hwList.push('h264_videotoolbox');
+
+  const musicDir = path.join(WORKSPACE_DIR, 'music');
+  let customTracks = 0;
+  if (fs.existsSync(musicDir)) {
+    for (const mood of ['hype', 'emotional', 'chill']) {
+      const mdir = path.join(musicDir, mood);
+      if (fs.existsSync(mdir)) {
+        customTracks += fs.readdirSync(mdir).filter((f) => /\.(mp3|wav|m4a|ogg)$/i.test(f)).length;
+      }
+    }
+  }
+
+  const checks: DoctorCheck[] = [
+    {
+      id: 'python',
+      label: 'Python Runtime',
+      status: sys.pythonOk ? 'ok' : 'fail',
+      detail: sys.pythonOk ? `Using ${sys.pythonCmd}` : 'Python 3 / .venv executable not found',
+      fixHint: sys.pythonOk ? undefined : 'Install Python 3.10+ or create .venv in project root.',
+    },
+    {
+      id: 'ffmpeg',
+      label: 'FFmpeg & FFprobe',
+      status: sys.ffmpegOk && sys.ffprobeOk ? 'ok' : 'fail',
+      detail:
+        sys.ffmpegOk && sys.ffprobeOk
+          ? 'FFmpeg & FFprobe ready (libass + audio ducking enabled)'
+          : 'Missing ffmpeg or ffprobe binary on PATH',
+      fixHint: sys.ffmpegOk && sys.ffprobeOk ? undefined : 'Install FFmpeg and add bin/ to system PATH.',
+    },
+    {
+      id: 'ytdlp',
+      label: 'yt-dlp Stream Downloader',
+      status: sys.ytdlpOk ? 'ok' : 'warn',
+      detail: sys.ytdlpOk ? 'yt-dlp detected (Twitch/YouTube/Kick ready)' : 'yt-dlp unavailable (local files still work)',
+      fixHint: sys.ytdlpOk ? undefined : 'Run pip install yt-dlp to enable URL clipping.',
+    },
+    {
+      id: 'encoders',
+      label: 'Video Encoders (GPU / CPU)',
+      status: hwList.length > 0 ? 'ok' : sys.ffmpegOk ? 'warn' : 'fail',
+      detail:
+        hwList.length > 0
+          ? `Hardware encoders: ${hwList.join(', ')}${sys.gpuName ? ` (${sys.gpuName})` : ''}`
+          : 'Using CPU libx264 (no hardware NVENC/QSV/AMF/VideoToolbox verified)',
+      fixHint:
+        hwList.length > 0
+          ? undefined
+          : 'CPU libx264 works reliably; install latest GPU drivers for hardware encoding.',
+    },
+    {
+      id: 'llm',
+      label: 'LLM Scoring Engine',
+      status: sys.llmConfigured ? 'ok' : 'warn',
+      detail: sys.llmConfigured ? 'LLM endpoint / key configured' : 'No LLM API key or local Ollama endpoint detected',
+      fixHint: sys.llmConfigured
+        ? undefined
+        : 'Set LLM_API_KEY / GEMINI_API_KEY / GROQ_API_KEY or LLM_BASE_URL=http://localhost:11434/v1 in .env.',
+    },
+    {
+      id: 'stt',
+      label: 'Whisper Transcription (STT)',
+      status: sys.sttConfigured || fwCheck.ok ? 'ok' : 'warn',
+      detail: sys.sttConfigured
+        ? 'Hosted Whisper API ready' + (fwCheck.ok ? ' (+ local faster-whisper)' : '')
+        : fwCheck.ok
+          ? 'Local faster-whisper ready'
+          : 'No Whisper API key or faster-whisper package found',
+      fixHint:
+        sys.sttConfigured || fwCheck.ok
+          ? undefined
+          : 'Set GROQ_API_KEY / OPENAI_API_KEY in .env or pip install faster-whisper.',
+    },
+    {
+      id: 'facecam',
+      label: 'Facecam Auto-Detection',
+      status: cvCheck.ok ? 'ok' : 'warn',
+      detail: cvCheck.ok
+        ? `OpenCV ${cvCheck.stdout} ready`
+        : 'OpenCV absent — using FFmpeg skin + border heuristic fallback',
+      fixHint: cvCheck.ok ? undefined : 'Optional: pip install opencv-python-headless for Haar face lock.',
+    },
+    {
+      id: 'music',
+      label: 'Ducking Music Beds',
+      status: 'ok',
+      detail:
+        customTracks > 0
+          ? `${customTracks} custom track(s) in workspace/music/ + built-in synth beds`
+          : 'Built-in harmonic beds ready (optional MP3/WAV tracks go in workspace/music/<mood>/)',
+    },
+  ];
+
+  const hasFail = checks.some((c) => c.status === 'fail');
+  const hasWarn = checks.some((c) => c.status === 'warn');
+  return {
+    summary: hasFail ? 'blocked' : hasWarn ? 'needs_attention' : 'ready',
+    checkedAt: new Date().toISOString(),
+    checks,
+  };
+}
+
 const activeProcesses = new Map<string, ChildProcess>();
 const sseClients = new Map<string, Set<Response>>();
 
@@ -236,23 +366,35 @@ function attachJobProcessHandlers(jobId: string, outDir: string, child: ChildPro
     const lines = raw.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
     if (lines.length === 0) return;
     appendLogFile(lines);
-    const list = loadJobs();
-    const target = list.find((j) => j.id === jobId);
-    if (!target) return;
-    for (const l of lines) {
-      target.logs.push(l);
-      if (target.logs.length > 300) target.logs.shift();
-      const nextProg = parseClipperStage(l, target.stage, target.progressPct);
-      target.stage = nextProg.stage;
-      target.progressPct = nextProg.progressPct;
-    }
-    saveJobs(list);
-    broadcastJobEvent(target, {
+    const updated = jobStore.update(
+      jobId,
+      (target) => {
+        const nextLogs = [...target.logs];
+        let nextStage = target.stage;
+        let nextPct = target.progressPct;
+        for (const l of lines) {
+          nextLogs.push(l);
+          if (nextLogs.length > 300) nextLogs.shift();
+          const nextProg = parseClipperStage(l, nextStage, nextPct);
+          nextStage = nextProg.stage;
+          nextPct = nextProg.progressPct;
+        }
+        return {
+          ...target,
+          logs: nextLogs,
+          stage: nextStage,
+          progressPct: nextPct,
+        };
+      },
+      { immediate: false }
+    );
+    if (!updated) return;
+    broadcastJobEvent(updated, {
       type: 'log',
       lines,
-      stage: target.stage,
-      progressPct: target.progressPct,
-      status: target.status,
+      stage: updated.stage,
+      progressPct: updated.progressPct,
+      status: updated.status,
     });
   };
 
@@ -261,35 +403,47 @@ function attachJobProcessHandlers(jobId: string, outDir: string, child: ChildPro
 
   child.on('close', (code) => {
     activeProcesses.delete(jobId);
-    const list = loadJobs();
-    const target = list.find((j) => j.id === jobId);
-    if (!target) return;
-    if (target.status !== 'cancelled') {
+    const updated = jobStore.update(jobId, (target) => {
+      if (target.status === 'cancelled') return target;
       const hydrated = hydrateClipsFromDisk(outDir);
-      if (hydrated.length > 0) {
-        target.clips = hydrated;
-      }
+      const nextClips = hydrated.length > 0 ? hydrated : target.clips;
       if (code === 0) {
-        target.status = 'completed';
-        target.stage = 'Completed';
-        target.progressPct = 100;
-        target.error = undefined;
-        target.resumable = hydrated.some((c) => !c.file);
-      } else {
-        target.status = 'failed';
-        target.stage = 'Failed';
-        target.error = target.logs[target.logs.length - 1] || `Exited with status ${code}`;
-        target.resumable = fs.existsSync(path.join(outDir, 'clips.json'));
+        return {
+          ...target,
+          clips: nextClips,
+          status: 'completed',
+          stage: 'Completed',
+          progressPct: 100,
+          error: undefined,
+          resumable: nextClips.some((c) => !c.file),
+        };
       }
+      return {
+        ...target,
+        clips: nextClips,
+        status: 'failed',
+        stage: 'Failed',
+        error: target.logs[target.logs.length - 1] || `Exited with status ${code}`,
+        resumable: fs.existsSync(path.join(outDir, 'clips.json')),
+      };
+    });
+    if (updated) {
+      broadcastJobEvent(updated, { type: 'done', job: updated });
     }
-    saveJobs(list);
-    broadcastJobEvent(target, { type: 'done', job: target });
   });
 }
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
+  app.use(
+    '/api/director',
+    createDirectorRouter({
+      rootDir: ROOT_DIR,
+      resolvePythonCommand,
+      buildPythonEnv,
+    })
+  );
 
   const storage = multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
@@ -305,14 +459,21 @@ async function startServer() {
   const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 * 1024 } });
 
   // Clean up any leftover "running" status from a crashed server restart
-  const initialJobs = loadJobs().map((j) =>
+  const initialJobs = jobStore.list().map((j) =>
     j.status === 'running' ? { ...j, status: 'failed' as const, stage: 'Interrupted on restart' } : j
   );
-  saveJobs(initialJobs);
+  if (initialJobs.some((j, i) => j !== jobStore.list()[i])) {
+    jobStore.replaceAll(initialJobs);
+  }
 
   app.get('/api/system/check', async (_req: Request, res: Response) => {
     const status = await probeSystem();
     res.json(status);
+  });
+
+  app.get('/api/system/doctor', async (_req: Request, res: Response) => {
+    const report = await runSystemDoctor();
+    res.json(report);
   });
 
   app.get('/api/campaigns', (_req: Request, res: Response) => {
@@ -333,6 +494,7 @@ async function startServer() {
         .replace(/[^a-z0-9]+/g, '_')
         .slice(0, 24)}`;
 
+    const validLayouts = new Set(['blur', 'crop', 'split_cam', 'headline', 'meme']);
     const nextPreset: CampaignPreset = {
       id,
       name: String(body.name).trim(),
@@ -344,7 +506,7 @@ async function startServer() {
       minDur: Math.max(8, Number(body.minDur || 15)),
       maxDur: Math.min(180, Math.max(15, Number(body.maxDur || 65))),
       minScore: Math.min(10, Math.max(1, Number(body.minScore || 7))),
-      layout: body.layout === 'crop' || body.layout === 'split_cam' ? body.layout : 'blur',
+      layout: body.layout && validLayouts.has(body.layout) ? body.layout : 'blur',
       hookStyle: body.hookStyle || 'kinetic_banner',
       zoomPunch: body.zoomPunch || 'snap',
       hookSfx: body.hookSfx || 'impact_boom',
@@ -474,7 +636,7 @@ async function startServer() {
     let fallbackUrl = rawUrl;
 
     if (!filePath && jobId) {
-      const job = loadJobs().find((j) => j.id === jobId);
+      const job = jobStore.get(jobId);
       if (job) {
         const found = findVideoForJob(job, clipIndex);
         if (found.videoPath) {
@@ -594,7 +756,7 @@ async function startServer() {
     let detectSec = rawT ?? 3;
 
     if ((!filePath || !fs.existsSync(filePath)) && body.jobId) {
-      const job = loadJobs().find((j) => j.id === body.jobId);
+      const job = jobStore.get(body.jobId);
       if (job) {
         const found = findVideoForJob(job, body.clipIndex);
         if (found.videoPath) {
@@ -633,7 +795,7 @@ async function startServer() {
   app.get('/api/storage', (_req: Request, res: Response) => {
     const up = dirStats(UPLOADS_DIR);
     const runs = dirStats(RUNS_DIR);
-    const jobs = loadJobs();
+    const jobs = jobStore.list();
     res.json({
       totalBytes: up.bytes + runs.bytes,
       uploadsBytes: up.bytes,
@@ -650,14 +812,11 @@ async function startServer() {
       proc.kill('SIGTERM');
       activeProcesses.delete(id);
     }
-    const jobs = loadJobs();
-    const target = jobs.find((j) => j.id === id);
+    const { removed: target, jobs: remaining } = jobStore.remove(id);
     if (!target) {
       res.status(404).json({ error: 'Job not found.' });
       return;
     }
-    const remaining = jobs.filter((j) => j.id !== id);
-    saveJobs(remaining);
 
     try {
       if (target.outDir && target.outDir.startsWith(RUNS_DIR) && fs.existsSync(target.outDir)) {
@@ -679,16 +838,11 @@ async function startServer() {
 
   app.post('/api/storage/clean', (req: Request, res: Response) => {
     const mode = (req.body as { mode?: 'cache_only' | 'all_old' })?.mode || 'cache_only';
-    const jobs = loadJobs();
     let freedRuns = 0;
 
     if (mode === 'all_old') {
-      const kept: ClipJob[] = [];
-      for (const j of jobs) {
-        if (j.status === 'running') {
-          kept.push(j);
-          continue;
-        }
+      const { removed, kept } = jobStore.clean((j) => j.status === 'running');
+      for (const j of removed) {
         try {
           if (j.outDir && j.outDir.startsWith(RUNS_DIR) && fs.existsSync(j.outDir)) {
             fs.rmSync(j.outDir, { recursive: true, force: true });
@@ -698,7 +852,6 @@ async function startServer() {
           // ignore
         }
       }
-      saveJobs(kept);
       try {
         for (const f of fs.readdirSync(UPLOADS_DIR)) {
           const full = path.join(UPLOADS_DIR, f);
@@ -715,6 +868,7 @@ async function startServer() {
         // ignore
       }
     } else {
+      const jobs = jobStore.list();
       // cache_only: purge heavy work/raw audio/section caches and unused uploads while keeping rendered MP4s
       for (const j of jobs) {
         if (j.status === 'running') continue;
@@ -746,33 +900,36 @@ async function startServer() {
 
     const up = dirStats(UPLOADS_DIR);
     const runs = dirStats(RUNS_DIR);
+    const currentJobs = jobStore.list();
     res.json({
       ok: true,
       freedItems: freedRuns,
-      jobs: loadJobs(),
+      jobs: currentJobs,
       storage: {
         totalBytes: up.bytes + runs.bytes,
         uploadsBytes: up.bytes,
         runsBytes: runs.bytes,
-        jobCount: loadJobs().length,
+        jobCount: currentJobs.length,
         uploadCount: up.files,
       },
     });
   });
 
   app.get('/api/jobs', (_req: Request, res: Response) => {
-    res.json(loadJobs());
+    res.json(jobStore.list());
   });
 
   app.post('/api/jobs/sample', (_req: Request, res: Response) => {
-    const jobs = loadJobs();
-    const existing = jobs.find((j) => j.status === 'sample');
-    if (existing) {
+    const existing = jobStore.list().find((j) => j.status === 'sample');
+    if (existing && existing.clips.some((c) => Boolean(c.brain))) {
       res.json(existing);
       return;
     }
+    if (existing) {
+      jobStore.remove(existing.id);
+    }
     const sampleJob: ClipJob = {
-      id: `sample_${Date.now()}`,
+      id: jobStore.nextRunId('sample'),
       sourceType: 'url',
       sourceLabel: 'Sample Variety Gaming VOD (Preview)',
       sourceRef: 'https://www.twitch.tv/videos/sample-variety-rage',
@@ -805,6 +962,13 @@ async function startServer() {
         wordsPerLine: 3,
         audioNormalize: true,
         creatorTag: '',
+        watermarkStyle: 'off',
+        watermarkText: '',
+        watermarkOpacity: 0.25,
+        watermarkSize: 'medium',
+        musicMood: 'none',
+        musicDb: -22,
+        launchMode: false,
         noChat: false,
         fullDownload: false,
       },
@@ -819,8 +983,7 @@ async function startServer() {
       clips: SAMPLE_VARIETY_CLIPS,
       createdAt: new Date().toISOString(),
     };
-    jobs.unshift(sampleJob);
-    saveJobs(jobs);
+    jobStore.prepend(sampleJob);
     res.json(sampleJob);
   });
 
@@ -844,7 +1007,7 @@ async function startServer() {
       campaigns.find((c) => c.id === body.campaignId) || campaigns[0] || DEFAULT_CAMPAIGNS[0];
 
     const detected = detectPlatformClient(sourceRef);
-    const id = `run_${Date.now()}`;
+    const id = jobStore.nextRunId('run');
     const outDir = path.join(RUNS_DIR, id);
     fs.mkdirSync(outDir, { recursive: true });
 
@@ -874,6 +1037,13 @@ async function startServer() {
       wordsPerLine: body.options?.wordsPerLine === 2 || body.options?.wordsPerLine === 4 ? body.options.wordsPerLine : 3,
       audioNormalize: Boolean(body.options?.audioNormalize),
       creatorTag: String(body.options?.creatorTag || '').trim().slice(0, 40),
+      watermarkStyle: body.options?.watermarkStyle || 'off',
+      watermarkText: String(body.options?.watermarkText || '').trim().slice(0, 40),
+      watermarkOpacity: Math.min(0.6, Math.max(0.1, Number(body.options?.watermarkOpacity ?? 0.25))),
+      watermarkSize: body.options?.watermarkSize || 'medium',
+      musicMood: body.options?.musicMood || 'none',
+      musicDb: Math.min(-8, Math.max(-36, Number(body.options?.musicDb ?? -22))),
+      launchMode: Boolean(body.options?.launchMode),
       noChat: Boolean(body.options?.noChat),
       fullDownload: Boolean(body.options?.fullDownload),
     };
@@ -915,16 +1085,12 @@ async function startServer() {
       job.stage = 'Python not found';
       job.error = 'Python (.venv or system python) was not found in this environment.';
       job.logs.push(job.error);
-      const jobs = loadJobs();
-      jobs.unshift(job);
-      saveJobs(jobs);
+      jobStore.prepend(job);
       res.status(201).json(job);
       return;
     }
 
-    const jobs = loadJobs();
-    jobs.unshift(job);
-    saveJobs(jobs);
+    jobStore.prepend(job);
 
     try {
       fs.writeFileSync(path.join(outDir, 'logs.txt'), `${job.logs.join('\n')}\n`, 'utf-8');
@@ -953,13 +1119,12 @@ async function startServer() {
 
   app.post('/api/jobs/:id/resume', async (req: Request, res: Response) => {
     const id = String(req.params.id);
-    const jobs = loadJobs();
-    const job = jobs.find((j) => j.id === id);
-    if (!job) {
+    const existingJob = jobStore.get(id);
+    if (!existingJob) {
       res.status(404).json({ error: 'Job not found.' });
       return;
     }
-    if (job.status === 'running') {
+    if (existingJob.status === 'running') {
       res.status(409).json({ error: 'Job is already running.' });
       return;
     }
@@ -969,15 +1134,21 @@ async function startServer() {
       return;
     }
     const campaigns = loadCampaigns();
-    const campaign = campaigns.find((c) => c.id === job.campaignId) || DEFAULT_CAMPAIGNS[0];
-    const campaignJsonPath = path.join(job.outDir, 'campaign.json');
+    const campaign = campaigns.find((c) => c.id === existingJob.campaignId) || DEFAULT_CAMPAIGNS[0];
+    const campaignJsonPath = path.join(existingJob.outDir, 'campaign.json');
 
-    job.status = 'running';
-    job.stage = 'Resuming from cached clips & backups';
-    job.progressPct = 55;
-    job.error = undefined;
-    job.logs.push('Resuming job from cached workspace...');
-    saveJobs(jobs);
+    const job = jobStore.update(id, (cur) => ({
+      ...cur,
+      status: 'running',
+      stage: 'Resuming from cached clips & backups',
+      progressPct: 55,
+      error: undefined,
+      logs: [...cur.logs, 'Resuming job from cached workspace...'].slice(-300),
+    }));
+    if (!job) {
+      res.status(404).json({ error: 'Job not found.' });
+      return;
+    }
 
     const args = buildClipperArgs({
       scriptPath: CLIPPER_SCRIPT,
@@ -1004,16 +1175,16 @@ async function startServer() {
       proc.kill('SIGTERM');
       activeProcesses.delete(id);
     }
-    const jobs = loadJobs();
-    const target = jobs.find((j) => j.id === id);
+    const target = jobStore.update(id, (cur) => ({
+      ...cur,
+      status: 'cancelled',
+      stage: 'Cancelled by user',
+      logs: [...cur.logs, 'Run cancelled by user.'].slice(-300),
+    }));
     if (!target) {
       res.status(404).json({ error: 'Job not found.' });
       return;
     }
-    target.status = 'cancelled';
-    target.stage = 'Cancelled by user';
-    target.logs.push('Run cancelled by user.');
-    saveJobs(jobs);
     broadcastJobEvent(target, { type: 'done', job: target });
     res.json(target);
   });
@@ -1029,7 +1200,7 @@ async function startServer() {
     set.add(res);
     sseClients.set(id, set);
 
-    const job = loadJobs().find((j) => j.id === id);
+    const job = jobStore.get(id);
     if (job) {
       res.write(`data: ${JSON.stringify({ type: 'init', job })}\n\n`);
     }
@@ -1042,7 +1213,7 @@ async function startServer() {
 
   app.get('/api/jobs/:id/logs', (req: Request, res: Response) => {
     const id = String(req.params.id);
-    const job = loadJobs().find((j) => j.id === id);
+    const job = jobStore.get(id);
     if (!job) {
       res.status(404).json({ error: 'Job not found.' });
       return;
@@ -1070,8 +1241,7 @@ async function startServer() {
     const clipIndex = Number(req.params.index);
     const body = req.body as Partial<ClipCandidate>;
 
-    const jobs = loadJobs();
-    const job = jobs.find((j) => j.id === id);
+    const job = jobStore.get(id);
     if (!job) {
       res.status(404).json({ error: 'Job not found.' });
       return;
@@ -1088,6 +1258,8 @@ async function startServer() {
       start: body.start !== undefined ? Number(body.start) : prevClip.start,
       end: body.end !== undefined ? Number(body.end) : prevClip.end,
       hook_text: body.hook_text !== undefined ? String(body.hook_text) : prevClip.hook_text,
+      headline: body.headline !== undefined ? String(body.headline) : (prevClip.headline || ''),
+      payoff_text: body.payoff_text !== undefined ? String(body.payoff_text) : (prevClip.payoff_text || ''),
       hook_style: body.hook_style || prevClip.hook_style,
       zoom_punch: body.zoom_punch || prevClip.zoom_punch,
       hook_sfx: body.hook_sfx || prevClip.hook_sfx,
@@ -1103,6 +1275,13 @@ async function startServer() {
       split_ratio: body.split_ratio !== undefined ? Number(body.split_ratio) : (prevClip.split_ratio || 0.38),
       audio_normalize: body.audio_normalize !== undefined ? Boolean(body.audio_normalize) : prevClip.audio_normalize,
       creator_tag: body.creator_tag !== undefined ? String(body.creator_tag) : (prevClip.creator_tag || ''),
+      watermark_style: body.watermark_style || prevClip.watermark_style || 'off',
+      watermark_text: body.watermark_text !== undefined ? String(body.watermark_text) : (prevClip.watermark_text || ''),
+      watermark_opacity: body.watermark_opacity !== undefined ? Number(body.watermark_opacity) : (prevClip.watermark_opacity ?? 0.25),
+      watermark_size: body.watermark_size || prevClip.watermark_size || 'medium',
+      music_mood: body.music_mood || prevClip.music_mood || 'none',
+      music_db: body.music_db !== undefined ? Number(body.music_db) : (prevClip.music_db ?? -22),
+      payoff_t: body.payoff_t !== undefined ? Number(body.payoff_t) : prevClip.payoff_t,
     };
 
     if (job.status === 'sample') {
@@ -1110,13 +1289,17 @@ async function startServer() {
       const bakFile = path.join(job.outDir, `sample_bak_${clipIndex}.json`);
       writeJsonSafe(bakFile, prevClip);
       updatedClip.backup_file = path.basename(bakFile);
-      job.clips[clipPos] = updatedClip;
-      saveJobs(jobs);
-      res.json({ job, clip: updatedClip, note: 'Preview updated & previous state cached in backup.' });
+      const updatedJob = jobStore.update(id, (cur) => ({
+        ...cur,
+        clips: cur.clips.map((c) => (c.index === clipIndex ? updatedClip : c)),
+      }));
+      res.json({
+        job: updatedJob,
+        clip: updatedClip,
+        note: 'Preview updated & previous state cached in backup.',
+      });
       return;
     }
-
-    job.clips[clipPos] = updatedClip;
 
     const pythonCmd = await resolvePythonCommand();
     if (!pythonCmd) {
@@ -1145,11 +1328,17 @@ async function startServer() {
         { cwd: ROOT_DIR, env: buildPythonEnv(pythonCmd), timeout: 180_000 }
       );
       const rev = Date.now();
-      job.clips = hydrateClipsFromDisk(job.outDir).map((c) =>
+      const hydrated = hydrateClipsFromDisk(job.outDir).map((c) =>
         c.index === clipIndex ? { ...c, render_rev: rev } : c
       );
-      saveJobs(jobs);
-      res.json({ job, clip: job.clips.find((c) => c.index === clipIndex) || updatedClip });
+      const updatedJob = jobStore.update(id, (cur) => ({
+        ...cur,
+        clips: hydrated.length > 0 ? hydrated : cur.clips.map((c) => (c.index === clipIndex ? updatedClip : c)),
+      }));
+      res.json({
+        job: updatedJob,
+        clip: updatedJob?.clips.find((c) => c.index === clipIndex) || updatedClip,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Re-render failed';
       res.status(500).json({ error: msg });
@@ -1159,8 +1348,7 @@ async function startServer() {
   app.post('/api/jobs/:id/clips/:index/restore', async (req: Request, res: Response) => {
     const id = String(req.params.id);
     const clipIndex = Number(req.params.index);
-    const jobs = loadJobs();
-    const job = jobs.find((j) => j.id === id);
+    const job = jobStore.get(id);
     if (!job) {
       res.status(404).json({ error: 'Job not found.' });
       return;
@@ -1184,9 +1372,12 @@ async function startServer() {
       }
       const current = job.clips[clipPos];
       writeJsonSafe(bakFile, current);
-      job.clips[clipPos] = { ...prev, backup_file: path.basename(bakFile) };
-      saveJobs(jobs);
-      res.json({ job, clip: job.clips[clipPos], note: `Restored previous settings for clip #${clipIndex}.` });
+      const restoredClip = { ...prev, backup_file: path.basename(bakFile) };
+      const updatedJob = jobStore.update(id, (cur) => ({
+        ...cur,
+        clips: cur.clips.map((c) => (c.index === clipIndex ? restoredClip : c)),
+      }));
+      res.json({ job: updatedJob, clip: restoredClip, note: `Restored previous settings for clip #${clipIndex}.` });
       return;
     }
 
@@ -1202,13 +1393,16 @@ async function startServer() {
         { cwd: ROOT_DIR, env: buildPythonEnv(pythonCmd), timeout: 60_000 }
       );
       const rev = Date.now();
-      job.clips = hydrateClipsFromDisk(job.outDir).map((c) =>
+      const hydrated = hydrateClipsFromDisk(job.outDir).map((c) =>
         c.index === clipIndex ? { ...c, render_rev: rev } : c
       );
-      saveJobs(jobs);
+      const updatedJob = jobStore.update(id, (cur) => ({
+        ...cur,
+        clips: hydrated.length > 0 ? hydrated : cur.clips,
+      }));
       res.json({
-        job,
-        clip: job.clips.find((c) => c.index === clipIndex),
+        job: updatedJob,
+        clip: updatedJob?.clips.find((c) => c.index === clipIndex),
         note: `Restored prior rendered backup for clip #${clipIndex}.`,
       });
     } catch (err) {
@@ -1217,10 +1411,72 @@ async function startServer() {
     }
   });
 
+  app.post('/api/jobs/:id/clips/:index/review', (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const clipIndex = Number(req.params.index);
+    const rawStatus = String((req.body as { status?: string })?.status || '').toLowerCase();
+    if (!['pending', 'approved', 'rejected'].includes(rawStatus)) {
+      res.status(400).json({ error: 'Review status must be pending, approved, or rejected.' });
+      return;
+    }
+    const status = rawStatus as ReviewStatus;
+    const job = jobStore.get(id);
+    if (!job) {
+      res.status(404).json({ error: 'Job not found.' });
+      return;
+    }
+    if (!job.clips.some((c) => c.index === clipIndex)) {
+      res.status(404).json({ error: 'Clip not found.' });
+      return;
+    }
+    const updatedJob = jobStore.update(id, (cur) => ({
+      ...cur,
+      clips: cur.clips.map((c) => (c.index === clipIndex ? { ...c, review_status: status } : c)),
+    }));
+    const clipsPath = path.join(job.outDir, 'clips.json');
+    if (fs.existsSync(clipsPath)) {
+      const diskClips = readJsonSafe<ClipCandidate[]>(clipsPath, []);
+      if (diskClips.length > 0) {
+        writeJsonSafe(
+          clipsPath,
+          diskClips.map((c) => (c.index === clipIndex ? { ...c, review_status: status } : c))
+        );
+      }
+    }
+    res.json({
+      job: updatedJob,
+      clip: updatedJob?.clips.find((c) => c.index === clipIndex),
+    });
+  });
+
+  app.get('/api/jobs/:id/clips/:index/caption.txt', (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const clipIndex = Number(req.params.index);
+    const job = jobStore.get(id);
+    if (!job) {
+      res.status(404).json({ error: 'Job not found.' });
+      return;
+    }
+    const clip = job.clips.find((c) => c.index === clipIndex);
+    if (!clip) {
+      res.status(404).json({ error: 'Clip not found.' });
+      return;
+    }
+    const pack = formatSocialCaptionPack(clip);
+    const slug = (clip.title || `clip_${clipIndex}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || `clip_${clipIndex}`;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="clip${String(clipIndex).padStart(2, '0')}_${slug}_seo.txt"`);
+    res.send(pack.fullTxt);
+  });
+
   app.get('/api/jobs/:id/media/:filename', (req: Request, res: Response) => {
     const id = String(req.params.id);
     const safeName = path.basename(String(req.params.filename));
-    const job = loadJobs().find((j) => j.id === id);
+    const job = jobStore.get(id);
     if (!job) {
       res.status(404).json({ error: 'Job not found.' });
       return;
@@ -1256,6 +1512,13 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ClipForge local studio running on http://localhost:${PORT}`);
   });
+
+  const flushAndExit = () => {
+    jobStore.flushNow();
+    process.exit(0);
+  };
+  process.once('SIGINT', flushAndExit);
+  process.once('SIGTERM', flushAndExit);
 }
 
 startServer();

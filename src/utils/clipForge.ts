@@ -122,6 +122,38 @@ export const DEFAULT_CAMPAIGNS: CampaignPreset[] = [
     captionAccent: '#FFE600',
     builtIn: true,
   },
+  {
+    id: 'facts_and_figures',
+    name: 'Facts, Figures & Q&A Reveals',
+    niche: 'facts_and_figures',
+    guidance:
+      'Open with an intriguing question or surprising number in the first 3s, keep curiosity tension high, and deliver the exact factual answer or figure right at the end.',
+    extraHype: [
+      'did you know',
+      'percent',
+      'billion',
+      'million',
+      'actually',
+      'turns out',
+      'reason',
+      'answer',
+      'fact',
+      'number',
+      'why',
+      'secret',
+    ],
+    minDur: 18,
+    maxDur: 65,
+    minScore: 7,
+    layout: 'blur',
+    hookStyle: 'kinetic_banner',
+    zoomPunch: 'slow_push',
+    hookSfx: 'whoosh_riser',
+    captionTemplate: 'boxed_dark',
+    captionPosition: 'bottom',
+    captionAccent: '#B8FF00',
+    builtIn: true,
+  },
 ];
 
 export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
@@ -136,7 +168,35 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     signal: 9.4,
     final: 9.12,
     hook_line: 'No shot that hitbox actually counted—WAIT WHAT?!',
-    hook_text: 'NO WAY THAT HITBOX COUNTED',
+    hook_text: 'NO *WAY* THAT HITBOX COUNTED',
+    headline: 'HE LOST A 40-MIN *NO-HIT* RUN AT 0HP',
+    premise: 'A single pixel hitbox turns a flawless boss run into an instant controller slam.',
+    mood: 'hype',
+    theme: 'boss_rage',
+    banger: true,
+    sensitive: false,
+    payoff_t: 14.5,
+    reactions: [
+      { t: 5.2, text: 'ZERO HP?!' },
+      { t: 14.5, text: 'UNINSTALLED' },
+    ],
+    brain: {
+      scroll_stop: 9,
+      emotion: 10,
+      surprise: 9,
+      humor: 9,
+      clarity: 9,
+      payoff: 10,
+      talkability: 8,
+      shareability: 9,
+      rewatch: 9,
+    },
+    social_caption: '0HP hitbox robbed a 40-min run 😭 Wait for the controller drop.',
+    description:
+      'Forty minutes of patience erased by one invisible boss hitbox. Would you keep playing or alt+F4?\n\n#gaming #bossfight #shorts #rage',
+    hashtags: ['gaming', 'bossfight', 'rage', 'shorts'],
+    tags: ['boss rage', 'gaming fails', 'hitbox', 'twitch highlights', 'shorts'],
+    review_status: 'approved',
     hook_style: 'kinetic_banner',
     zoom_punch: 'snap',
     hook_sfx: 'impact_boom',
@@ -152,6 +212,12 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     split_ratio: 0.38,
     audio_normalize: true,
     creator_tag: '',
+    watermark_style: 'off',
+    watermark_text: '',
+    watermark_opacity: 0.25,
+    watermark_size: 'medium',
+    music_mood: 'none',
+    music_db: -22,
     why: 'Instant controller disbelief followed by mic-peaking laughter and chat spam.',
     editing_tip: 'Hit snap zoom on the first scream and keep upper hook plate clear of boss HP bar.',
     file: null,
@@ -168,11 +234,40 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     signal: 8.7,
     final: 8.21,
     hook_line: 'Bro do NOT press that red button right now.',
-    hook_text: 'HE PRESSED THE BUTTON',
+    hook_text: 'HE *PRESSED* THE BUTTON',
+    headline: 'ONE BUTTON WIPED THE *ENTIRE* SQUAD',
+    premise: 'Ignored a 3-second warning and triggered an instant squad wipe.',
+    mood: 'funny',
+    theme: 'coop_betrayal',
+    banger: false,
+    sensitive: true,
+    sensitive_reason: 'Loud mic-peaking expletives at 11s',
+    payoff_t: 11.0,
+    reactions: [
+      { t: 4.0, text: 'DON’T DO IT' },
+      { t: 11.2, text: 'SQUAD WIPED' },
+    ],
+    brain: {
+      scroll_stop: 8,
+      emotion: 8,
+      surprise: 9,
+      humor: 9,
+      clarity: 8,
+      payoff: 8,
+      talkability: 8,
+      shareability: 8,
+      rewatch: 8,
+    },
+    social_caption: 'Every friend group has THAT one player who still presses it 💀',
+    description:
+      'Three teammates screamed no. One teammate pressed yes.\n\n#coop #gamingclips #funny #shorts',
+    hashtags: ['coop', 'gamingclips', 'funny', 'shorts'],
+    tags: ['coop fails', 'friendly fire', 'gaming comedy', 'twitch', 'shorts'],
+    review_status: 'pending',
     hook_style: 'kinetic_banner',
     zoom_punch: 'snap',
     hook_sfx: 'glitch_pop',
-    layout: 'blur',
+    layout: 'headline',
     caption_template: 'boxed_dark',
     caption_position: 'bottom',
     caption_accent: '#FFE600',
@@ -184,6 +279,12 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     split_ratio: 0.38,
     audio_normalize: true,
     creator_tag: '',
+    watermark_style: 'drift',
+    watermark_text: '@clipforge',
+    watermark_opacity: 0.28,
+    watermark_size: 'medium',
+    music_mood: 'none',
+    music_db: -22,
     why: 'Clear 2-second tension setup with an immediate squad-wipe comedic payoff.',
     editing_tip: 'Keep the 1-second silence right after the explosion before cutting.',
     file: null,
@@ -200,11 +301,36 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     signal: 9.1,
     final: 8.33,
     hook_line: 'Chat why is this hallway completely silent?',
-    hook_text: 'WAIT FOR THE DOOR',
+    hook_text: 'WAIT FOR THE *DOOR*',
+    headline: 'THE *SILENCE* BEFORE THE CHAIR FLIPPED',
+    premise: 'Total hallway silence leads into an unexpected doorway jump scare.',
+    mood: 'scary',
+    theme: 'horror_scare',
+    banger: false,
+    sensitive: false,
+    payoff_t: 16.4,
+    reactions: [{ t: 16.4, text: 'CHAIR GONE' }],
+    brain: {
+      scroll_stop: 8,
+      emotion: 9,
+      surprise: 9,
+      humor: 8,
+      clarity: 8,
+      payoff: 9,
+      talkability: 7,
+      shareability: 8,
+      rewatch: 8,
+    },
+    social_caption: 'Audio silence in horror games NEVER ends well 👀',
+    description:
+      'When the background music stops, you know it is already too late.\n\n#horrorgaming #jumpscare #clips #shorts',
+    hashtags: ['horrorgaming', 'jumpscare', 'clips', 'shorts'],
+    tags: ['jump scare', 'horror game', 'streamer reaction', 'twitch clips', 'shorts'],
+    review_status: 'pending',
     hook_style: 'clean_top',
     zoom_punch: 'slow_push',
     hook_sfx: 'whoosh_riser',
-    layout: 'crop',
+    layout: 'meme',
     caption_template: 'clean_bold',
     caption_position: 'bottom',
     caption_accent: '#FFFFFF',
@@ -216,6 +342,12 @@ export const SAMPLE_VARIETY_CLIPS: ClipCandidate[] = [
     split_ratio: 0.38,
     audio_normalize: true,
     creator_tag: '',
+    watermark_style: 'off',
+    watermark_text: '',
+    watermark_opacity: 0.25,
+    watermark_size: 'medium',
+    music_mood: 'none',
+    music_db: -22,
     why: 'Escalating whisper tension directly into a genuine chair-flipping scare.',
     editing_tip: 'Slow push during the hallway walk pulls eyes right into the doorway.',
     file: null,
@@ -461,6 +593,21 @@ export function buildClipperArgs(params: {
   }
   if (options.creatorTag.trim()) {
     args.push('--creator-tag', options.creatorTag.trim());
+  }
+  if (options.watermarkStyle && options.watermarkStyle !== 'off') {
+    args.push('--watermark-style', options.watermarkStyle);
+    args.push('--watermark-opacity', String(options.watermarkOpacity ?? 0.25));
+    args.push('--watermark-size', options.watermarkSize || 'medium');
+    if (options.watermarkText?.trim()) {
+      args.push('--watermark-text', options.watermarkText.trim());
+    }
+  }
+  if (options.musicMood && options.musicMood !== 'none') {
+    args.push('--music-mood', options.musicMood);
+    args.push('--music-db', String(options.musicDb ?? -22));
+  }
+  if (options.launchMode) {
+    args.push('--launch-mode');
   }
   if (options.noChat) {
     args.push('--no-chat');

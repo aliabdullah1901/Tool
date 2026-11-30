@@ -9,51 +9,31 @@
 
 ### Setup
 ```bash
-# 1. Clone the repository
-git clone <your-repo-url>
-cd Tool
-
-# 2. Install web dashboard dependencies
+# 1. Install web dashboard dependencies
 npm install
 
-# 3. Create Python virtual environment & install clipper dependencies
+# 2. Create Python virtual environment & install clipper dependencies
 python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 # macOS / Linux:
 # source .venv/bin/activate
 
-pip install -r requirements.txt
+pip install faster-whisper numpy openai yt-dlp
 
 # Optional for NVIDIA GTX/RTX GPU (CUDA 12):
 pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 ```
 
-### LLM Setup & Configure `.env`
-Copy `.env.example` to `.env` in the project root (`copy .env.example .env` on Windows, `cp .env.example .env` on macOS/Linux).
-
-**Option A — Local LLM with Ollama (Free, Default in `.env.example`):**
-1. Install Ollama from [ollama.com](https://ollama.com) and make sure it is running (`ollama serve` or the Ollama desktop app).
-2. Pull the model:
-   ```bash
-   ollama pull qwen2.5:3b-instruct
-   ```
-3. Keep the default Ollama settings in `.env`:
-   ```env
-   LLM_BASE_URL="http://localhost:11434/v1"
-   LLM_API_KEY="ollama"
-   LLM_MODEL="qwen2.5:3b-instruct"
-   GROQ_API_KEY=""
-   ```
-
-**Option B — Cloud LLM (Google Gemini / OpenAI-compatible):**
+### Configure `.env`
+Copy `.env.example` to `.env` in the project root and set your keys:
 ```env
-LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/"
-LLM_API_KEY="your-gemini-ai-studio-key"
-LLM_MODEL="gemini-2.5-flash"
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_API_KEY=your-gemini-ai-studio-key
+LLM_MODEL=gemini-2.5-flash
 
-# Optional fast Whisper API (free tier available on Groq; leave empty for local faster-whisper):
-GROQ_API_KEY="your-groq-key"
+# Optional fast Whisper API (free tier available on Groq):
+GROQ_API_KEY=your-groq-key
 ```
 
 ### Launch Dashboard
@@ -75,7 +55,7 @@ Kaggle gives **30 hours/week of free GPU**, fast internet, and `ffmpeg` pre-inst
 ```python
 # Cell 1: Install tools & CUDA libraries
 !apt-get -qq update && apt-get -qq install -y ffmpeg
-!pip install -q faster-whisper numpy openai opencv-python yt-dlp nvidia-cublas-cu12 nvidia-cudnn-cu12
+!pip install -q faster-whisper numpy openai yt-dlp nvidia-cublas-cu12 nvidia-cudnn-cu12
 ```
 
 ```python
@@ -114,6 +94,6 @@ os.environ["LLM_MODEL"] = "gemini-2.5-flash"
 
 ```python
 !apt-get -qq update && apt-get -qq install -y ffmpeg
-!pip install -q faster-whisper numpy openai opencv-python yt-dlp
+!pip install -q faster-whisper numpy openai yt-dlp
 ```
 Upload `clipper.py`, set `os.environ["LLM_API_KEY"] = "..."` (using Colab Secrets `userdata.get`), and run the exact same `!python clipper.py ...` command above (optionally writing `--out /content/drive/MyDrive/clips_out` after mounting Google Drive so clips persist safely).

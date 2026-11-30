@@ -1,0 +1,38 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Cap,Arial Black,76,&H00FFFFFF,&H0000E6FF,&H0008090C,&H8A000000,-1,0,0,0,100,100,1.0,0,1,4.5,2.5,2,64,64,290,1
+Style: Hook,Segoe UI,64,&H0000E6FF,&H0000E6FF,&HE0090B10,&HCC090B10,-1,0,0,0,100,100,1.0,0,3,16,0,8,64,64,170,1
+Style: Tag,Segoe UI,32,&H99FFFFFF,&H99FFFFFF,&H80000000,&H00000000,-1,0,0,0,100,100,0.5,0,1,2,1,9,44,44,54,1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 1,0:00:00.00,0:00:02.80,Hook,,0,0,0,,{\an8\fscx86\fscy86\t(0,140,\fscx104\fscy104)\t(140,250,\fscx100\fscy100)\fad(40,180)}OH MY GOODNESS A LITTLE DESTRUCTION FOR YOU GUYS
+Dialogue: 0,0:00:00.32,0:00:00.76,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}OH{\r} {\c&H00FFFFFF}MY{\r} {\c&H00FFFFFF}GOODNESS{\r}
+Dialogue: 0,0:00:00.76,0:00:01.06,Cap,,0,0,0,,{\c&H00FFFFFF}OH{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}MY{\r} {\c&H00FFFFFF}GOODNESS{\r}
+Dialogue: 0,0:00:01.06,0:00:01.62,Cap,,0,0,0,,{\c&H00FFFFFF}OH{\r} {\c&H00FFFFFF}MY{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GOODNESS{\r}
+Dialogue: 0,0:00:01.62,0:00:02.12,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}A{\r} {\c&H00FFFFFF}LITTLE{\r} {\c&H00FFFFFF}DESTRUCTION{\r}
+Dialogue: 0,0:00:02.12,0:00:02.26,Cap,,0,0,0,,{\c&H00FFFFFF}A{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}LITTLE{\r} {\c&H00FFFFFF}DESTRUCTION{\r}
+Dialogue: 0,0:00:02.26,0:00:02.70,Cap,,0,0,0,,{\c&H00FFFFFF}A{\r} {\c&H00FFFFFF}LITTLE{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}DESTRUCTION{\r}
+Dialogue: 0,0:00:02.70,0:00:02.94,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}FOR{\r} {\c&H00FFFFFF}YOU{\r} {\c&H00FFFFFF}GUYS.{\r}
+Dialogue: 0,0:00:02.94,0:00:03.06,Cap,,0,0,0,,{\c&H00FFFFFF}FOR{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}YOU{\r} {\c&H00FFFFFF}GUYS.{\r}
+Dialogue: 0,0:00:03.06,0:00:03.36,Cap,,0,0,0,,{\c&H00FFFFFF}FOR{\r} {\c&H00FFFFFF}YOU{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GUYS.{\r}
+Dialogue: 0,0:00:03.36,0:00:03.46,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}THERE{\r} {\c&H00FFFFFF}YOU{\r} {\c&H00FFFFFF}GO.{\r}
+Dialogue: 0,0:00:03.46,0:00:03.56,Cap,,0,0,0,,{\c&H00FFFFFF}THERE{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}YOU{\r} {\c&H00FFFFFF}GO.{\r}
+Dialogue: 0,0:00:03.56,0:00:14.22,Cap,,0,0,0,,{\c&H00FFFFFF}THERE{\r} {\c&H00FFFFFF}YOU{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GO.{\r}
+Dialogue: 0,0:00:14.22,0:00:14.66,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}ALL{\r} {\c&H00FFFFFF}RIGHT,{\r} {\c&H00FFFFFF}LET'S{\r}
+Dialogue: 0,0:00:14.66,0:00:14.86,Cap,,0,0,0,,{\c&H00FFFFFF}ALL{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}RIGHT,{\r} {\c&H00FFFFFF}LET'S{\r}
+Dialogue: 0,0:00:14.86,0:00:15.20,Cap,,0,0,0,,{\c&H00FFFFFF}ALL{\r} {\c&H00FFFFFF}RIGHT,{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}LET'S{\r}
+Dialogue: 0,0:00:15.20,0:00:15.36,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GO{\r} {\c&H00FFFFFF}AHEAD{\r} {\c&H00FFFFFF}AND{\r}
+Dialogue: 0,0:00:15.36,0:00:15.54,Cap,,0,0,0,,{\c&H00FFFFFF}GO{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}AHEAD{\r} {\c&H00FFFFFF}AND{\r}
+Dialogue: 0,0:00:15.54,0:00:16.06,Cap,,0,0,0,,{\c&H00FFFFFF}GO{\r} {\c&H00FFFFFF}AHEAD{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}AND{\r}
+Dialogue: 0,0:00:16.06,0:00:16.62,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GO{\r} {\c&H00FFFFFF}UNDERWATER{\r} {\c&H00FFFFFF}SEE{\r}
+Dialogue: 0,0:00:16.62,0:00:18.18,Cap,,0,0,0,,{\c&H00FFFFFF}GO{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}UNDERWATER{\r} {\c&H00FFFFFF}SEE{\r}
+Dialogue: 0,0:00:18.18,0:00:18.62,Cap,,0,0,0,,{\c&H00FFFFFF}GO{\r} {\c&H00FFFFFF}UNDERWATER{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}SEE{\r}
+Dialogue: 0,0:00:18.62,0:00:18.82,Cap,,0,0,0,,{\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}WHAT'S{\r} {\c&H00FFFFFF}GOOD.{\r}
+Dialogue: 0,0:00:18.82,0:00:18.98,Cap,,0,0,0,,{\c&H00FFFFFF}WHAT'S{\r} {\c&H0000E6FF\fscx112\fscy112\t(0,80,\fscx100\fscy100)}GOOD.{\r}

@@ -1,0 +1,1306 @@
+#!/usr/bin/env python3
+"""
+clipper.py - fast livestream clipper (single file), built for LONG (10h+) streams.
+
+Fast Peak-First Pipeline (default --mode peaks):
+  1. Lite mode (URLs): downloads AUDIO ONLY (~200-300 MB for 10h)
+  2. Fetches YouTube chat replay counts (optional, --no-chat to skip)
+  3. Streams per-second audio loudness (ffmpeg -> loudness.npy)
+  4. Finds top candidate spikes from loudness + chat FIRST
+  5. Transcribes ONLY ~100s around those peaks (merged & cached per window):
+       - Local GPU/CPU via faster-whisper (tuned for GTX 1060 3GB Pascal)
+       - OR Hosted Whisper API (Groq whisper-large-v3-turbo / OpenAI) for <1 min STT
+  6. Re-ranks peaks with hype-word density + LLM judges only the top candidates
+  7. Downloads ONLY the winning clip sections in 1080p and renders 9:16 with captions
+
+Install:
+  pip install faster-whisper numpy openai yt-dlp   (+ ffmpeg on PATH)
+Optional NVIDIA GPU (Windows/Linux CUDA 12):
+  pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+
+LLM env vars (set in PowerShell OR put in a .env file next to clipper.py):
+  LLM_BASE_URL   e.g. https://generativelanguage.googleapis.com/v1beta/openai/
+  LLM_API_KEY    your key
+  LLM_MODEL      e.g. gemini-2.5-flash
+  LLM_REASONING  optional: low / medium / high (default "low" on Gemini; "" disables)
+
+Optional Hosted Whisper API env vars (for --whisper-backend api):
+  GROQ_API_KEY   (auto-configures Groq https://api.groq.com/openai/v1 + whisper-large-v3-turbo)
+  -- or --
+  STT_BASE_URL   e.g. https://api.groq.com/openai/v1  or  https://api.openai.com/v1
+  STT_API_KEY    your Groq / OpenAI / compatible key
+  STT_MODEL      e.g. whisper-large-v3-turbo  or  whisper-1
+
+Usage:
+  python clipper.py "https://youtu.be/..." --top 8 --language en --out stream1
+  python clipper.py "https://youtu.be/..." --whisper-backend api --language en --out stream1
+  python clipper.py "https://youtu.be/..." --whisper-model base --device cuda --out stream1
+  python clipper.py "https://youtu.be/..." --mode full --out stream1
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+import os
+import re
+import site
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+# Windows consoles often choke on emoji/unicode in titles; never crash on print.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+
+def _add_nvidia_dlls():
+    """Make pip-installed CUDA libs (nvidia-cublas-cu12, nvidia-cudnn-cu12) visible on Windows."""
+    if os.name != "nt":
+        return
+    bases = {sys.prefix}
+    try:
+        bases.update(site.getsitepackages())
+        bases.add(site.getusersitepackages())
+    except Exception:
+        pass
+    for base in bases:
+        nvidia_dir = Path(base) / "nvidia"
+        if not nvidia_dir.is_dir():
+            continue
+        for sub in ("bin", "lib"):
+            for d in nvidia_dir.glob(f"*/{sub}"):
+                if d.is_dir():
+                    try:
+                        os.add_dll_directory(str(d))
+                    except Exception:
+                        pass
+                    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+
+
+_add_nvidia_dlls()
+
+MIN_DUR, MAX_DUR = 25, 75
+WINDOW_BEFORE, WINDOW_AFTER = 40, 40
+WINDOW_PAD = 10               # extra seconds transcribed on each side of a peak window
+PEAK_SEPARATION = 60
+CHUNK_SECONDS = 1800          # full-mode local transcription chunk (30 min)
+API_CHUNK_SECONDS = 1200      # full-mode API transcription chunk (20 min, <25 MB MP3)
+SECTION_PAD = 3               # extra seconds downloaded around each clip in lite mode
+HYPE_RE = re.compile(
+    r"\b(oh my god|omg|no way|what the|wtf|holy|bro+|dude|yo+|let'?s go+|"
+    r"haha+|lmao|lol|screw|shit|fuck|damn|crazy|insane|cops?|"
+    r"kill|shoot|crash|nooo+|ahh+)\b", re.I)
+
+SYSTEM_PROMPT = """You are a ruthless short-form video editor (YouTube Shorts / TikTok / Reels) for gaming livestream clips.
+You get a transcript excerpt around a detected loudness/chat spike. Decide if there is ONE genuinely great standalone clip in it.
+
+Rules:
+- hook_start MUST be the time of a line that works as a cold open: a scream, shocking/absurd statement, bold claim, panic, punchy insult or the peak reaction. Not filler, setup, menus, or chat reading. A stranger must understand it within 5 seconds.
+- Clip must have escalation and a clear payoff. End right after the payoff (clip_end = end time of the last line), no dead air.
+- Duration between 25 and 75 seconds.
+- Use ONLY the start times / end times shown in the transcript lines.
+- Score harshly: 9-10 viral, 7-8 solid, <=6 mediocre. If nothing is good, return {"clip": null}.
+
+Respond with ONLY JSON:
+{"clip": {"title": str, "category": str, "hook_start": float, "clip_end": float, "score": int,
+"hook_text": "max 6 words, punchy on-screen text for first 3s", "why": str, "editing_tip": str}}
+or {"clip": null}"""
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def hms(t):
+    t = max(0, int(t))
+    return f"{t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
+def mask_key(k):
+    if not k:
+        return "(none)"
+    if len(k) <= 8:
+        return "***"
+    return f"{k[:4]}...{k[-4:]}"
+
+
+def slugify(s):
+    return re.sub(r"[^a-zA-Z0-9._-]+", "_", str(s or "")).strip("_") or "default"
+
+
+def load_dotenv_file(paths=None):
+    """Load KEY=VALUE pairs from .env without overriding already-set environment variables."""
+    if paths is None:
+        paths = [Path.cwd() / ".env", Path(__file__).resolve().parent / ".env"]
+    seen = set()
+    for p in paths:
+        try:
+            rp = Path(p).resolve()
+        except Exception:
+            continue
+        if rp in seen or not rp.is_file():
+            continue
+        seen.add(rp)
+        for raw_line in rp.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                v = v[1:-1]
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+
+# ---------------------------------------------------------------- cache safety
+def check_cache(work, key):
+    """Wipe cached artifacts if this --out folder was last used for a different source."""
+    kf = work / "source_key.txt"
+    if kf.exists() and kf.read_text(encoding="utf-8").strip() != key:
+        print("    --out folder was used for a different source: clearing old cache")
+        for pat in ("audio.*", "source.*", "loudness.npy", "words_*.json", "tx_*.json",
+                    "llm_*.json", "chat*", "sec*"):
+            for p in work.glob(pat):
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+    kf.write_text(key, encoding="utf-8")
+
+
+def source_key(src):
+    if os.path.exists(src):
+        p = Path(src).resolve()
+        st = p.stat()
+        return f"file|{p}|{st.st_size}|{st.st_mtime_ns}"
+    return f"url|{src}"
+
+
+# ---------------------------------------------------------------- config / 404 prevention
+def normalize_base_url(url):
+    """Fix common OpenAI-compatible base URL mistakes (e.g. missing /openai/ on Gemini, or trailing /chat/completions)."""
+    u = (url or "").strip().strip('"').strip("'")
+    if not u:
+        return "", []
+    notes = []
+    # Strip accidentally pasted endpoint paths
+    for suffix in ("/chat/completions", "/audio/transcriptions", "/models"):
+        if u.rstrip("/").endswith(suffix):
+            u = u.rstrip("/")[:-len(suffix)]
+            notes.append(f"stripped '{suffix}' from URL")
+
+    if "generativelanguage.googleapis.com" in u:
+        clean = u.rstrip("/")
+        if "/openai" not in clean:
+            if clean.endswith("/v1beta") or clean.endswith("/v1"):
+                u = clean + "/openai/"
+            else:
+                u = "https://generativelanguage.googleapis.com/v1beta/openai/"
+            notes.append("added '/openai/' for Gemini OpenAI-compatibility endpoint")
+        elif not u.endswith("/"):
+            u = clean + "/"
+    return u, notes
+
+
+def resolve_llm_config():
+    """Resolve and validate LLM_BASE_URL / LLM_API_KEY / LLM_MODEL so 404s are caught before work starts."""
+    raw_url = os.getenv("LLM_BASE_URL", "").strip().strip('"').strip("'")
+    raw_key = (os.getenv("LLM_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")).strip().strip('"').strip("'")
+    raw_model = os.getenv("LLM_MODEL", "").strip().strip('"').strip("'")
+
+    groq_key = os.getenv("GROQ_API_KEY", "").strip().strip('"').strip("'")
+
+    # Infer provider when LLM_BASE_URL is omitted
+    if not raw_url and (raw_key.startswith("AIza") or raw_key.startswith("AQ.")):
+        raw_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        print("    LLM_BASE_URL not set; detected Google key -> using Gemini OpenAI endpoint")
+    elif not raw_url and raw_key.startswith("gsk_"):
+        raw_url = "https://api.groq.com/openai/v1"
+        print("    LLM_BASE_URL not set; detected gsk_ key -> using Groq OpenAI endpoint")
+    elif not raw_url and not raw_key and groq_key:
+        raw_url = "https://api.groq.com/openai/v1"
+        raw_key = groq_key
+        print("    LLM_API_KEY not set; using GROQ_API_KEY for LLM too")
+
+    if not raw_url and not raw_key:
+        raise ValueError(
+            "LLM not configured. Set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL (or GROQ_API_KEY in .env):\n"
+            "  PowerShell:\n"
+            '    $env:LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/"\n'
+            '    $env:LLM_API_KEY="your-key"\n'
+            '    $env:LLM_MODEL="gemini-2.5-flash"'
+        )
+
+    if not raw_url and raw_key:
+        raise ValueError(
+            "LLM_API_KEY is set, but LLM_BASE_URL is missing in this PowerShell window.\n"
+            "Set LLM_BASE_URL (instead of silently falling back to localhost Ollama), e.g.:\n"
+            '  $env:LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/"'
+        )
+
+    base_url, notes = normalize_base_url(raw_url)
+    for note in notes:
+        print(f"    note: normalized LLM_BASE_URL ({note}) -> {base_url}")
+
+    is_gemini = "generativelanguage.googleapis.com" in base_url
+    is_local = "localhost" in base_url or "127.0.0.1" in base_url
+
+    if not raw_model:
+        if is_gemini:
+            model = "gemini-2.5-flash"
+        elif "api.openai.com" in base_url:
+            model = "gpt-4o-mini"
+        elif "api.groq.com" in base_url:
+            model = "llama-3.3-70b-versatile"
+        elif is_local:
+            model = "qwen2.5:7b-instruct"
+        else:
+            raise ValueError("LLM_BASE_URL is set, but LLM_MODEL is missing. Set e.g. $env:LLM_MODEL=\"gemini-2.5-flash\".")
+        print(f"    LLM_MODEL not set; defaulting to {model}")
+    else:
+        model = raw_model
+
+    if is_gemini and model.startswith("models/"):
+        model = model[len("models/"):]
+        print(f"    note: stripped 'models/' prefix for Gemini OpenAI endpoint -> {model}")
+
+    if not raw_key and not is_local:
+        raise ValueError(f"LLM_API_KEY is missing for remote endpoint {base_url}.")
+
+    reasoning = os.getenv("LLM_REASONING", "low" if is_gemini else "").strip()
+    return {
+        "base_url": base_url,
+        "api_key": raw_key or "ollama",
+        "model": model,
+        "reasoning": reasoning,
+        "is_gemini": is_gemini,
+        "is_local": is_local,
+    }
+
+
+def explain_http_error(err, endpoint_label, base_url, model, extra_note=""):
+    code = getattr(err, "status_code", None)
+    msg = str(err)
+    if code == 404 or "404" in msg:
+        target = f"{base_url.rstrip('/')}/{endpoint_label.lstrip('/')}"
+        hints = [
+            f"HTTP 404 from {target} (model={model!r}).",
+            f"Server response: {msg[:350]}",
+            "Common causes:",
+            "  1. Model not enabled/retired for your key (e.g. new Google keys may require gemini-3.5-flash / gemini-3-flash-preview instead of gemini-2.5-flash).",
+            "  2. AQ.* Vertex AI Express Mode key sent to generativelanguage.googleapis.com (use an AI Studio AIza... key or Vertex Express endpoint).",
+            "  3. Wrong LLM_BASE_URL (Gemini OpenAI endpoint must end with /v1beta/openai/) or wrong Ollama model name.",
+        ]
+        if extra_note:
+            hints.append(extra_note)
+        return "\n".join(hints)
+    if code in (401, 403):
+        return f"HTTP {code} authentication error for {base_url} (key={mask_key(os.getenv('LLM_API_KEY', ''))}): {msg[:240]}"
+    return f"HTTP {code or '?'} error for {base_url} (model={model}): {msg[:240]}"
+
+
+class VertexExpressError(Exception):
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class VertexExpressClient:
+    """Minimal OpenAI-compatible wrapper over Vertex AI Express Mode REST (?key=AQ....)."""
+
+    def __init__(self, api_key, timeout=120):
+        self.api_key = api_key
+        self.timeout = timeout
+        self.base_url = "https://aiplatform.googleapis.com/v1/publishers/google"
+        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self._create))
+
+    def _create(self, model, messages, temperature=0.4, max_tokens=4096, response_format=None, **_kw):
+        m = model.split("/")[-1]
+        url = f"{self.base_url}/models/{urllib.parse.quote(m, safe='')}:generateContent?key={urllib.parse.quote(self.api_key, safe='')}"
+        sys_parts, user_parts = [], []
+        for msg in messages:
+            role = msg.get("role")
+            txt = msg.get("content") or ""
+            if role == "system":
+                sys_parts.append({"text": txt})
+            else:
+                user_parts.append({"text": txt})
+        gen_cfg = {"temperature": temperature, "maxOutputTokens": max_tokens}
+        if isinstance(response_format, dict) and response_format.get("type") == "json_object":
+            gen_cfg["responseMimeType"] = "application/json"
+        body = {
+            "contents": [{"role": "user", "parts": user_parts or [{"text": ""}]}],
+            "generationConfig": gen_cfg,
+        }
+        if sys_parts:
+            body["systemInstruction"] = {"parts": sys_parts}
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            raise VertexExpressError(e.code, f"Error code: {e.code} - {err_body}") from e
+
+        cands = data.get("candidates") or []
+        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        finish = cands[0].get("finishReason", "STOP") if cands else "EMPTY"
+        return types.SimpleNamespace(
+            choices=[types.SimpleNamespace(
+                finish_reason=finish,
+                message=types.SimpleNamespace(content=text),
+            )]
+        )
+
+
+def pick_flash_candidates(model_ids):
+    """Rank available Flash text models newest-first, skipping audio/image/tts/embedding variants."""
+    bad = ("tts", "image", "audio", "embedding", "live", "robotics", "computer-use")
+    cands = []
+    for raw_id in model_ids:
+        mid = str(raw_id).split("/")[-1]
+        low = mid.lower()
+        if "flash" not in low or any(b in low for b in bad):
+            continue
+        ver = tuple(int(x) for x in re.findall(r"\d+", low)[:3])
+        is_preview = 1 if ("preview" in low or "exp" in low) else 0
+        is_lite = 1 if "lite" in low else 0
+        cands.append((ver, -is_lite, -is_preview, mid))
+    cands.sort(reverse=True)
+    return [c[-1] for c in cands]
+
+
+def verify_llm(client, cfg):
+    """1-second preflight check before downloading/transcribing; auto-recovers 404 model/endpoint mismatches when possible."""
+    print(f"[0] Checking LLM ({cfg['model']} @ {cfg['base_url']}, key={mask_key(cfg['api_key'])})...")
+    kw = {
+        "model": cfg["model"],
+        "temperature": 0.0,
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Reply with OK"}],
+    }
+    if cfg["reasoning"]:
+        kw["reasoning_effort"] = cfg["reasoning"]
+    try:
+        client.chat.completions.create(**kw)
+        print("    LLM connection OK")
+        return client
+    except Exception as e:
+        code = getattr(e, "status_code", 0)
+        if code == 400 and "reasoning_effort" in kw:
+            kw.pop("reasoning_effort", None)
+            try:
+                client.chat.completions.create(**kw)
+                print("    LLM connection OK (without reasoning_effort)")
+                return client
+            except Exception as e2:
+                e = e2
+                code = getattr(e2, "status_code", 0)
+
+        if code == 404 or "404" in str(e):
+            extra_note = ""
+            # 1) Ask the endpoint which models exist for this key (catches retired gemini-2.5-flash on new keys)
+            try:
+                listed = client.models.list()
+                ids = [getattr(m, "id", "") for m in getattr(listed, "data", listed) or []]
+                flash_cands = [m for m in pick_flash_candidates(ids) if m != cfg["model"]]
+                if ids:
+                    extra_note = f"Models visible to this key: {', '.join(ids[:12])}"
+                for alt in flash_cands[:3]:
+                    try:
+                        test_kw = {k: v for k, v in kw.items() if k != "reasoning_effort"}
+                        test_kw["model"] = alt
+                        client.chat.completions.create(**test_kw)
+                        print(f"    note: '{cfg['model']}' returned 404 for this key; auto-switched to '{alt}'")
+                        cfg["model"] = alt
+                        return client
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+
+            # 2) If key starts with AQ., try Vertex AI Express Mode endpoint (aiplatform.googleapis.com)
+            if cfg["api_key"].startswith("AQ."):
+                vclient = VertexExpressClient(cfg["api_key"], timeout=120)
+                for vm in dict.fromkeys([cfg["model"], "gemini-2.5-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.0-flash"]):
+                    try:
+                        vclient.chat.completions.create(
+                            model=vm,
+                            temperature=0.0,
+                            max_tokens=16,
+                            messages=[{"role": "user", "content": "Reply with OK"}],
+                        )
+                        print(f"    note: detected Vertex AI Express Mode key -> switched endpoint to {vclient.base_url} ({vm})")
+                        cfg["model"] = vm
+                        cfg["base_url"] = vclient.base_url
+                        cfg["reasoning"] = ""
+                        return vclient
+                    except Exception as ve:
+                        extra_note = f"Vertex Express check ({vm}): {str(ve)[:500]}"
+
+        if code in (401, 403, 404) or "404" in str(e):
+            # 3) If GROQ_API_KEY is available and primary LLM failed (e.g. GCP billing disabled), fall back to Groq LLM
+            groq_key = os.getenv("GROQ_API_KEY", "").strip().strip('"').strip("'")
+            if groq_key and "groq.com" not in cfg["base_url"]:
+                try:
+                    from openai import OpenAI
+                    gclient = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=120)
+                    gmodel = "llama-3.3-70b-versatile"
+                    gclient.chat.completions.create(
+                        model=gmodel,
+                        temperature=0.0,
+                        max_tokens=16,
+                        messages=[{"role": "user", "content": "Reply with OK"}],
+                    )
+                    print(f"    note: primary LLM failed ({code or 'error'}); GROQ_API_KEY is set -> switched LLM to {gmodel} @ Groq")
+                    cfg["base_url"] = "https://api.groq.com/openai/v1"
+                    cfg["api_key"] = groq_key
+                    cfg["model"] = gmodel
+                    cfg["reasoning"] = ""
+                    return gclient
+                except Exception as ge:
+                    extra_note = (extra_note + "\n" if extra_note else "") + f"Groq LLM fallback failed: {str(ge)[:200]}"
+            sys.exit(explain_http_error(e, "chat/completions", cfg["base_url"], cfg["model"], extra_note=extra_note))
+        # Non-fatal warning for transient 429/503 during preflight
+        print(f"    LLM preflight warning ({str(e)[:140]}); continuing anyway")
+        return client
+
+
+def resolve_stt_config(backend_arg, local_model):
+    """Resolve hosted Whisper API settings if --whisper-backend api (or auto with STT/GROQ key)."""
+    stt_key = (os.getenv("STT_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip().strip('"').strip("'")
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip().strip('"').strip("'")
+    stt_url = os.getenv("STT_BASE_URL", "").strip().strip('"').strip("'")
+    stt_model = os.getenv("STT_MODEL", "").strip().strip('"').strip("'")
+
+    if backend_arg == "auto":
+        backend = "api" if (stt_key or stt_url) else "local"
+    else:
+        backend = backend_arg
+
+    if backend == "local":
+        return {"backend": "local", "model": local_model, "tag": f"local_{local_model}"}
+
+    if not stt_key and openai_key:
+        stt_key = openai_key
+    if not stt_url:
+        if os.getenv("GROQ_API_KEY", "").strip() or stt_key.startswith("gsk_"):
+            stt_url = "https://api.groq.com/openai/v1"
+        else:
+            stt_url = "https://api.openai.com/v1"
+    stt_url, _ = normalize_base_url(stt_url)
+    if not stt_model:
+        stt_model = "whisper-large-v3-turbo" if "groq.com" in stt_url else "whisper-1"
+
+    if not stt_key:
+        raise ValueError(
+            "--whisper-backend api selected, but no STT API key was found.\n"
+            "Set GROQ_API_KEY (recommended, ultra-fast) or STT_API_KEY + STT_BASE_URL + STT_MODEL."
+        )
+
+    return {
+        "backend": "api",
+        "base_url": stt_url,
+        "api_key": stt_key,
+        "model": stt_model,
+        "tag": f"api_{slugify(stt_model)}",
+    }
+
+
+# ---------------------------------------------------------------- input
+def get_source(src, work, full):
+    """Returns dict(url, audio, video). video is None in lite mode (downloaded per clip later)."""
+    if os.path.exists(src):
+        p = Path(src).resolve()
+        return {"url": None, "audio": p, "video": p}
+    if full:
+        video = work / "source.mp4"
+        if not video.exists():
+            print("[1] Downloading FULL video (use lite mode to save space)...")
+            run(["yt-dlp", "-f", "bv*[height<=1080]+ba/b", "--merge-output-format", "mp4",
+                 "-o", str(work / "source.%(ext)s"), src])
+        return {"url": src, "audio": video, "video": video}
+    audio = next((p for p in work.glob("audio.*") if p.suffix not in (".part", ".ytdl")), None)
+    if audio is None:
+        print("[1] Downloading audio only (lite mode)...")
+        run(["yt-dlp", "-f", "bestaudio[abr<=70]/worstaudio/bestaudio",
+             "-o", str(work / "audio.%(ext)s"), src])
+        audio = next((p for p in work.glob("audio.*") if p.suffix not in (".part", ".ytdl")), None)
+        if audio is None:
+            sys.exit("Audio download failed: no audio file found in the work folder.")
+    else:
+        print(f"[1] Audio loaded from cache ({audio.name})")
+    return {"url": src, "audio": audio, "video": None}
+
+
+def get_chat_counts(url, work, duration):
+    if not url:
+        return None
+    f = next(work.glob("chat*.live_chat.json"), None)
+    if f is None:
+        print("[2] Trying to fetch chat replay...")
+        subprocess.run(["yt-dlp", "--skip-download", "--write-subs", "--sub-langs", "live_chat",
+                        "-o", str(work / "chat"), url], capture_output=True)
+        f = next(work.glob("chat*.live_chat.json"), None)
+    else:
+        print("[2] Chat replay loaded from cache")
+    if f is None:
+        print("    no chat replay found (fine, continuing without it)")
+        return None
+    counts = np.zeros(duration + 1, dtype=np.float32)
+    n = 0
+    with f.open("r", encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            try:
+                d = json.loads(line)["replayChatItemAction"]
+                sec = int(d["videoOffsetTimeMsec"]) // 1000
+                if any("addChatItemAction" in a for a in d.get("actions", [])) and 0 <= sec <= duration:
+                    counts[sec] += 1
+                    n += 1
+            except Exception:
+                continue
+    print(f"    {n} chat messages loaded")
+    return counts if n > 50 else None
+
+
+# ---------------------------------------------------------------- audio loudness
+def audio_db(path, work):
+    """Per-second loudness in dB, streamed so a 10h file never sits in RAM."""
+    cache = work / "loudness.npy"
+    if cache.exists():
+        print("[3] Loudness loaded from cache")
+        return np.load(cache)
+    print("[3] Measuring loudness (streaming)...")
+    t0 = time.time()
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "s16le", "-"], stdout=subprocess.PIPE)
+    sec_bytes = 16000 * 2
+    out, buf = [], b""
+    total_secs = 0
+    while True:
+        data = p.stdout.read(sec_bytes * 300)  # 5-min read chunks for fewer syscalls
+        if not data:
+            break
+        buf += data
+        n = len(buf) // sec_bytes
+        if n:
+            x = np.frombuffer(buf[: n * sec_bytes], dtype=np.int16).astype(np.float32) / 32768.0
+            rms = np.sqrt((x.reshape(n, 16000) ** 2).mean(axis=1) + 1e-10)
+            out.append(20 * np.log10(rms + 1e-5))
+            buf = buf[n * sec_bytes:]
+            total_secs += n
+            if total_secs % 1800 < n:
+                print(f"\r    scanned {hms(total_secs)} ({time.time() - t0:.1f}s elapsed)", end="", flush=True)
+    p.wait()
+    if total_secs >= 1800:
+        print()
+    db = np.concatenate(out).astype(np.float32) if out else np.zeros(0, dtype=np.float32)
+    if len(db) == 0:
+        sys.exit("Could not read any audio (is ffmpeg on PATH and the file valid?).")
+    np.save(cache, db)
+    print(f"    loudness scan done in {time.time() - t0:.1f}s")
+    return db
+
+
+# ---------------------------------------------------------------- signals & window merging
+def smooth(x, k):
+    """Moving average, same length as input, edges padded (no fake dips at the start/end)."""
+    x = np.asarray(x, dtype=np.float32)
+    if len(x) == 0:
+        return x
+    k = max(1, min(int(k), len(x)))
+    if k == 1:
+        return x
+    left = k // 2
+    right = k - 1 - left
+    xp = np.pad(x, (left, right), mode="edge")
+    return np.convolve(xp, np.ones(k, dtype=np.float32) / k, mode="valid").astype(np.float32)
+
+
+def zs(x):
+    sd = x.std()
+    return (x - x.mean()) / sd if sd > 1e-6 else np.zeros_like(x)
+
+
+def build_pre_signal(db, chat, duration):
+    """Fast pre-transcription highlight signal from loudness + chat only."""
+    n = duration
+    jump = db - smooth(db, 60)
+    audio_sig = 0.5 * zs(smooth(db, 3)) + 0.5 * zs(smooth(jump, 3))
+
+    if chat is not None:
+        chat_sig = zs(smooth(chat[:n], 5))
+        sig = 0.65 * audio_sig + 0.35 * chat_sig
+    else:
+        sig = audio_sig
+    return smooth(sig, 8)
+
+
+def build_signal(db, words, chat, duration):
+    """Full highlight signal combining loudness + transcribed hype words + chat."""
+    n = duration
+    jump = db - smooth(db, 60)
+    audio_sig = 0.5 * zs(smooth(db, 3)) + 0.5 * zs(smooth(jump, 3))
+
+    hype = np.zeros(n, dtype=np.float32)
+    for w in words:
+        if HYPE_RE.search(w["w"]) and 0 <= int(w["s"]) < n:
+            hype[int(w["s"])] += 1
+    hype_sig = zs(smooth(hype, 5))
+
+    parts, weights = [audio_sig, hype_sig], [0.55, 0.2]
+    if chat is not None:
+        parts.append(zs(smooth(chat[:n], 5)))
+        weights.append(0.25)
+    sig = sum(p * w for p, w in zip(parts, weights)) / sum(weights)
+    return smooth(sig, 8)
+
+
+def pick_peaks(sig, k, separation=PEAK_SEPARATION):
+    peaks = []
+    for idx in np.argsort(sig)[::-1]:
+        if all(abs(int(idx) - p) >= separation for p in peaks):
+            peaks.append(int(idx))
+        if len(peaks) >= k:
+            break
+    return peaks
+
+
+def merge_intervals(intervals, gap=10):
+    """Merge overlapping or nearby (start, end) intervals into sorted disjoint intervals."""
+    if not intervals:
+        return []
+    ordered = sorted((max(0, int(s)), max(0, int(e))) for s, e in intervals if e > s)
+    if not ordered:
+        return []
+    merged = [ordered[0]]
+    for s, e in ordered[1:]:
+        ps, pe = merged[-1]
+        if s <= pe + gap:
+            merged[-1] = (ps, max(pe, e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def peak_windows(peaks, duration, before=WINDOW_BEFORE + WINDOW_PAD, after=WINDOW_AFTER + WINDOW_PAD):
+    raw = [(max(0, int(p) - before), min(int(duration), int(p) + after)) for p in peaks]
+    return merge_intervals(raw, gap=10)
+
+
+# ---------------------------------------------------------------- transcription (local & hosted API)
+def load_model(model_size, device):
+    """Load faster-whisper tuned for a GTX 1060 3GB (Pascal, no fast float16, small VRAM).
+    auto = try GPU (int8) then fall back to CPU; cuda = GPU only; cpu = CPU only."""
+    from faster_whisper import WhisperModel
+    attempts = []
+    if device in ("auto", "cuda"):
+        if model_size in ("medium", "large", "large-v2", "large-v3", "distil-large-v3"):
+            print("    WARNING: this model is too big for 3GB VRAM and will likely OOM. "
+                  "Use --whisper-model small (or base).")
+        attempts += [("cuda", "int8"), ("cuda", "int8_float32")]
+    if device in ("auto", "cpu"):
+        attempts.append(("cpu", "int8"))
+    last = None
+    for dev, ctype in attempts:
+        try:
+            extra = {"cpu_threads": os.cpu_count() or 4} if dev == "cpu" else {"num_workers": 1}
+            m = WhisperModel(model_size, device=dev, compute_type=ctype, **extra)
+            list(m.transcribe(np.zeros(32000, dtype=np.float32), language="en", vad_filter=False)[0])
+            print(f"    whisper ACTIVE on {dev.upper()} ({ctype})")
+            return m
+        except Exception as e:
+            msg = str(e)[:200]
+            if "out of memory" in msg.lower():
+                msg += " -> not enough VRAM, try --whisper-model base"
+            elif "cudnn" in msg.lower() or "cublas" in msg.lower() or "dll" in msg.lower():
+                msg += " -> run: pip install nvidia-cublas-cu12 nvidia-cudnn-cu12"
+            print(f"    {dev}/{ctype} failed: {msg}")
+            last = e
+    raise RuntimeError(f"Could not start faster-whisper: {last}")
+
+
+def slice_audio_pcm(audio_path, start_s, dur_s):
+    raw = run(["ffmpeg", "-v", "error", "-ss", str(start_s), "-t", str(dur_s),
+               "-i", str(audio_path), "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+              capture_output=True).stdout
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def slice_audio_mp3(audio_path, start_s, dur_s, out_mp3):
+    run(["ffmpeg", "-y", "-v", "error", "-ss", str(start_s), "-t", str(dur_s),
+         "-i", str(audio_path), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k",
+         "-f", "mp3", str(out_mp3)], capture_output=True)
+
+
+def extract_stt_words(resp, offset=0.0):
+    """Extract word-level [{s, e, w}] from OpenAI/Groq verbose_json response, with segment fallback."""
+    words_raw = getattr(resp, "words", None)
+    if words_raw is None and isinstance(resp, dict):
+        words_raw = resp.get("words")
+
+    out = []
+    if words_raw:
+        for w in words_raw:
+            txt = (w.get("word") if isinstance(w, dict) else getattr(w, "word", "")) or ""
+            txt = txt.strip()
+            if not txt:
+                continue
+            ws = float(w.get("start") if isinstance(w, dict) else getattr(w, "start", 0.0))
+            we = float(w.get("end") if isinstance(w, dict) else getattr(w, "end", ws))
+            out.append({"s": round(ws + offset, 2), "e": round(max(ws, we) + offset, 2), "w": txt})
+        return out
+
+    # Fallback: some providers return segments without word timestamps; distribute evenly per word
+    segs_raw = getattr(resp, "segments", None)
+    if segs_raw is None and isinstance(resp, dict):
+        segs_raw = resp.get("segments")
+    if segs_raw:
+        for seg in segs_raw:
+            stext = (seg.get("text") if isinstance(seg, dict) else getattr(seg, "text", "")) or ""
+            tokens = stext.strip().split()
+            if not tokens:
+                continue
+            ss = float(seg.get("start") if isinstance(seg, dict) else getattr(seg, "start", 0.0))
+            se = float(seg.get("end") if isinstance(seg, dict) else getattr(seg, "end", ss + 0.5))
+            span = max(0.1, se - ss) / len(tokens)
+            for idx, tok in enumerate(tokens):
+                ws = ss + idx * span
+                we = ws + span
+                out.append({"s": round(ws + offset, 2), "e": round(we + offset, 2), "w": tok})
+    return out
+
+
+def api_transcribe_interval(client, model, audio_path, start_s, end_s, language=None):
+    dur_s = max(1, int(end_s - start_s))
+    with tempfile.TemporaryDirectory() as td:
+        mp3_path = Path(td) / "slice.mp3"
+        slice_audio_mp3(audio_path, start_s, dur_s, mp3_path)
+        if not mp3_path.exists() or mp3_path.stat().st_size < 256:
+            return []
+        for attempt in range(5):
+            try:
+                with mp3_path.open("rb") as fh:
+                    kw = {
+                        "model": model,
+                        "file": fh,
+                        "response_format": "verbose_json",
+                        "timestamp_granularities": ["word", "segment"],
+                    }
+                    if language:
+                        kw["language"] = language
+                    resp = client.audio.transcriptions.create(**kw)
+                return extract_stt_words(resp, offset=float(start_s))
+            except Exception as e:
+                code = getattr(e, "status_code", 0)
+                if code in (401, 403, 404):
+                    raise RuntimeError(explain_http_error(e, "audio/transcriptions", str(client.base_url), model)) from e
+                if code == 400 and "timestamp_granularities" in str(e):
+                    with mp3_path.open("rb") as fh:
+                        kw = {"model": model, "file": fh, "response_format": "verbose_json"}
+                        if language:
+                            kw["language"] = language
+                        resp = client.audio.transcriptions.create(**kw)
+                    return extract_stt_words(resp, offset=float(start_s))
+                wait = (15 if code == 429 else 4) * (attempt + 1)
+                print(f"    STT API retry {attempt + 1}/5 ({str(e)[:100]}), waiting {wait}s")
+                time.sleep(wait)
+        raise RuntimeError(f"Hosted Whisper API failed after retries on interval {start_s}-{end_s}")
+
+
+def load_covering_cache(work, tag, start_s, end_s):
+    """Reuse an already-cached tx_ file if one covers [start_s, end_s]."""
+    exact = work / f"tx_{tag}_{start_s}_{end_s}.json"
+    if exact.exists():
+        return json.loads(exact.read_text(encoding="utf-8")), True
+    # Check any slightly wider cached window from an earlier run
+    for p in work.glob(f"tx_{tag}_*.json"):
+        m = re.match(rf"^tx_{re.escape(tag)}_(\d+)_(\d+)\.json$", p.name)
+        if not m:
+            continue
+        cs, ce = int(m.group(1)), int(m.group(2))
+        if cs <= start_s and ce >= end_s:
+            words = json.loads(p.read_text(encoding="utf-8"))
+            return [w for w in words if start_s - 0.5 <= w["s"] <= end_s + 0.5], True
+    return None, False
+
+
+def transcribe_intervals(audio_path, work, stt_cfg, intervals, device="auto", language=None, stt_workers=2):
+    """Transcribe only the given (start, end) intervals, cached & resumable per interval."""
+    tag = stt_cfg["tag"]
+    results = {}
+    todo = []
+
+    for s, e in intervals:
+        cached, hit = load_covering_cache(work, tag, s, e)
+        if hit:
+            results[(s, e)] = cached
+        else:
+            todo.append((s, e))
+
+    cached_count = len(intervals) - len(todo)
+    if cached_count:
+        print(f"    {cached_count}/{len(intervals)} intervals loaded from cache")
+
+    if todo:
+        if stt_cfg["backend"] == "api":
+            from openai import OpenAI
+            client = OpenAI(base_url=stt_cfg["base_url"], api_key=stt_cfg["api_key"], timeout=120)
+            workers = max(1, min(int(stt_workers), len(todo)))
+            print(f"    transcribing {len(todo)} intervals via {stt_cfg['model']} ({workers} workers)...")
+            t0 = time.time()
+
+            def _job(iv):
+                s, e = iv
+                w = api_transcribe_interval(client, stt_cfg["model"], audio_path, s, e, language)
+                cache = work / f"tx_{tag}_{s}_{e}.json"
+                cache.write_text(json.dumps(w, ensure_ascii=False), encoding="utf-8")
+                return iv, w
+
+            done_n = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [pool.submit(_job, iv) for iv in todo]
+                for fut in as_completed(futs):
+                    iv, w = fut.result()
+                    results[iv] = w
+                    done_n += 1
+                    print(f"\r    API STT: {done_n}/{len(todo)} done | {time.time() - t0:.1f}s elapsed",
+                          end="", flush=True)
+            print()
+        else:
+            print(f"    loading faster-whisper ({stt_cfg['model']}, device={device})...")
+            model = load_model(stt_cfg["model"], device)
+            detected_lang = language
+            t_all = time.time()
+            for idx, (s, e) in enumerate(todo, 1):
+                dur = max(1, e - s)
+                t0 = time.time()
+                a = slice_audio_pcm(audio_path, s, dur)
+                cw = []
+                if len(a) > 16000:
+                    segs, info = model.transcribe(
+                        a, word_timestamps=True, vad_filter=True, language=detected_lang,
+                        beam_size=1, best_of=1, temperature=0.0, condition_on_previous_text=False
+                    )
+                    for seg in segs:
+                        for w in seg.words or []:
+                            cw.append({"s": round(w.start + s, 2), "e": round(w.end + s, 2), "w": w.word.strip()})
+                    # Reuse detected language across remaining windows to avoid repeating detection
+                    if not detected_lang and cw and getattr(info, "language", None):
+                        detected_lang = info.language
+                        print(f"    detected language: {detected_lang} (reusing for remaining windows)")
+                cache = work / f"tx_{tag}_{s}_{e}.json"
+                cache.write_text(json.dumps(cw, ensure_ascii=False), encoding="utf-8")
+                results[(s, e)] = cw
+                dt = max(0.05, time.time() - t0)
+                print(f"    [{idx}/{len(todo)}] {hms(s)}-{hms(e)} ({dur}s): "
+                      f"{len(cw)} words in {dt:.1f}s ({dur / dt:.1f}x realtime)")
+            print(f"    local transcription finished in {time.time() - t_all:.1f}s")
+
+    words = []
+    for iv in sorted(intervals):
+        words.extend(results.get(iv, []))
+    words.sort(key=lambda w: w["s"])
+    return words
+
+
+def transcribe_full(audio_path, work, stt_cfg, duration, device="auto", language=None, stt_workers=2):
+    """Full-stream chunked transcription (for --mode full)."""
+    step = API_CHUNK_SECONDS if stt_cfg["backend"] == "api" else CHUNK_SECONDS
+    intervals = [(i * step, min(duration, (i + 1) * step))
+                 for i in range((duration + step - 1) // step)]
+    # Check legacy local chunk cache words_<model>_<i>.json too
+    if stt_cfg["backend"] == "local":
+        legacy = [work / f"words_{stt_cfg['model']}_{i}.json" for i in range(len(intervals))]
+        if intervals and all(p.exists() for p in legacy):
+            print("[4] Full transcript loaded from legacy chunk cache")
+            words = []
+            for p in legacy:
+                words += json.loads(p.read_text(encoding="utf-8"))
+            return words
+    return transcribe_intervals(audio_path, work, stt_cfg, intervals, device, language, stt_workers)
+
+
+def to_sentences(words):
+    sents, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        if (w["w"].endswith((".", "?", "!")) or nxt is None or len(cur) >= 25
+                or nxt["s"] - w["e"] > 0.8):
+            sents.append({"s": cur[0]["s"], "e": cur[-1]["e"], "t": " ".join(x["w"] for x in cur),
+                          "words": cur})
+            cur = []
+    return sents
+
+
+# ---------------------------------------------------------------- LLM
+LLM_OPTS = {"response_format": {"type": "json_object"}}
+
+
+def parse_ts(val):
+    """Parse float seconds or MM:SS / HH:MM:SS string into float seconds."""
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if ":" in s:
+        parts = [float(p) for p in s.split(":")]
+        if len(parts) == 2:
+            return parts[0] * 60 + parts[1]
+        if len(parts) == 3:
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return float(s)
+
+
+def llm_call(client, model, user, reasoning=""):
+    """Returns (parsed_json_or_None, ok). ok=False means the API/parse failed (not 'no clip')."""
+    if reasoning and "reasoning_effort" not in LLM_OPTS and not LLM_OPTS.get("_dropped"):
+        LLM_OPTS["reasoning_effort"] = reasoning
+    for attempt in range(4):
+        kw = dict(model=model, temperature=0.4, max_tokens=4096,
+                  messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                            {"role": "user", "content": user}])
+        kw.update({k: v for k, v in LLM_OPTS.items() if not k.startswith("_")})
+        try:
+            r = client.chat.completions.create(**kw)
+        except Exception as e:
+            code = getattr(e, "status_code", 0)
+            if code in (401, 403, 404):
+                print(explain_http_error(e, "chat/completions", str(client.base_url), model))
+                return None, False
+            if code == 400 and any(k in LLM_OPTS for k in ("response_format", "reasoning_effort")):
+                print(f"    API rejected optional settings ({str(e)[:100]}); retrying without them")
+                LLM_OPTS.pop("response_format", None)
+                LLM_OPTS.pop("reasoning_effort", None)
+                LLM_OPTS["_dropped"] = True
+                continue
+            wait = 25 * (attempt + 1) if code == 429 else 8 * (attempt + 1)
+            print(f"    LLM error ({str(e)[:100]}), waiting {wait}s, retry {attempt + 1}/4")
+            time.sleep(wait)
+            continue
+        choice = r.choices[0]
+        txt = choice.message.content or ""
+        m = re.search(r"\{.*\}", re.sub(r"```(?:json)?", "", txt), re.S)
+        if m:
+            try:
+                return json.loads(m.group(0)), True
+            except Exception:
+                pass
+        print(f"    could not parse model output (finish={getattr(choice, 'finish_reason', '?')}): "
+              f"{txt[:200]!r}")
+        time.sleep(3)
+    return None, False
+
+
+def judge_peak(client, model, peak, sents, peak_strength, reasoning="", work=None):
+    """Returns (clip_or_None, ok, made_api_call). Caches valid responses per peak."""
+    lo, hi = peak - WINDOW_BEFORE, peak + WINDOW_AFTER
+    win = [s for s in sents if s["e"] >= lo and s["s"] <= hi]
+    if len(win) < 3:
+        return None, True, False
+
+    cache_file = None
+    if work is not None:
+        cache_file = work / f"llm_{slugify(model)}_{int(peak)}.json"
+        if cache_file.exists():
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            ok = True
+            made_call = False
+        else:
+            lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in win)
+            user = (f"Loudness/chat spike detected at {peak:.0f}s (strength {peak_strength:.1f}).\n"
+                    f"Transcript, format [start-end seconds] text:\n{lines}")
+            data, ok = llm_call(client, model, user, reasoning)
+            made_call = True
+            if ok:
+                cache_file.write_text(json.dumps(data or {}, ensure_ascii=False), encoding="utf-8")
+    else:
+        lines = "\n".join(f"[{s['s']:.1f}-{s['e']:.1f}] {s['t']}" for s in win)
+        user = (f"Loudness/chat spike detected at {peak:.0f}s (strength {peak_strength:.1f}).\n"
+                f"Transcript, format [start-end seconds] text:\n{lines}")
+        data, ok = llm_call(client, model, user, reasoning)
+        made_call = True
+
+    if not ok:
+        return None, False, made_call
+    c = (data or {}).get("clip")
+    if not isinstance(c, dict):
+        return None, True, made_call
+    try:
+        hs_t = parse_ts(c["hook_start"])
+        ce_t = parse_ts(c["clip_end"])
+        hs = min(win, key=lambda s: abs(s["s"] - hs_t))
+        end_cands = [s for s in win if s["s"] >= hs["s"]]
+        ee = min(end_cands, key=lambda s: abs(s["e"] - ce_t))
+        while ee["e"] - hs["s"] > MAX_DUR and ee is not end_cands[0]:
+            ee = end_cands[end_cands.index(ee) - 1]
+        if ee["e"] - hs["s"] < MIN_DUR or ee["e"] - hs["s"] > MAX_DUR + 15:
+            return None, True, made_call
+        c.setdefault("title", "clip")
+        c.setdefault("category", "")
+        c.setdefault("why", "")
+        c.setdefault("editing_tip", "")
+        c.setdefault("hook_text", "")
+        c.update(start=hs["s"], end=ee["e"], hook_line=hs["t"], peak=peak,
+                 llm_score=int(float(c.get("score", 0))))
+        return c, True, made_call
+    except Exception as e:
+        print(f"    bad clip fields from LLM ({e}); skipping")
+        return None, True, made_call
+
+
+def dedupe(clips):
+    kept = []
+    for c in sorted(clips, key=lambda c: c["final"], reverse=True):
+        if all(min(c["end"], k["end"]) - max(c["start"], k["start"]) <
+               0.3 * min(c["end"] - c["start"], k["end"] - k["start"]) for k in kept):
+            kept.append(c)
+    return kept
+
+
+# ---------------------------------------------------------------- render
+def ass_time(t):
+    t = max(0.0, t)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def ass_clean(s):
+    return s.replace("\\", "").replace("{", "").replace("}", "").replace("\n", " ")
+
+
+def make_ass(path, clip, sents, origin):
+    """Caption times are relative to `origin` (stream time at the first rendered frame)."""
+    words = [w for s in sents for w in s["words"] if origin <= w["s"] <= clip["end"] + 0.1]
+    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n"
+            "[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,"
+            "BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,"
+            "Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
+            "Style: Cap,Arial,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,60,60,520,1\n"
+            "Style: Hook,Arial,76,&H0000F0FF,&H0000F0FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,8,60,60,260,1\n\n"
+            "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
+    ev = []
+    hook = ass_clean(str(clip.get("hook_text", ""))).upper()
+    if hook:
+        ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(3)},Hook,,0,0,0,,{hook}")
+    for i in range(0, len(words), 3):
+        grp = words[i:i + 3]
+        s = grp[0]["s"] - origin
+        e = (words[i + 3]["s"] if i + 3 < len(words) else grp[-1]["e"]) - origin
+        txt = ass_clean(" ".join(w["w"] for w in grp)).upper()
+        ev.append(f"Dialogue: 0,{ass_time(max(0, s))},{ass_time(max(0.1, e))},Cap,,0,0,0,,{txt}")
+    Path(path).write_text(head + "\n".join(ev) + "\n", encoding="utf-8")
+
+
+def fetch_section(url, clip, work, n):
+    """Lite mode: download only this clip's section. Returns (file, stream_time_of_file_start)."""
+    a = max(0, int(clip["start"]) - SECTION_PAD)
+    b = int(clip["end"]) + SECTION_PAD + 1
+    for old in work.glob(f"sec{n:02d}.*"):
+        old.unlink()
+    run(["yt-dlp", "-f", "bv*[height<=1080]+ba/b", "--merge-output-format", "mp4",
+         "--download-sections", f"*{a}-{b}", "--force-keyframes-at-cuts",
+         "-o", str(work / f"sec{n:02d}.%(ext)s"), url])
+    f = next((p for p in work.glob(f"sec{n:02d}.*") if p.suffix not in (".part", ".ytdl")), None)
+    if f is None:
+        raise RuntimeError("section download produced no file")
+    return f.resolve(), float(a)
+
+
+def render(video, base, clip, sents, out_dir, n, layout, encoder="auto"):
+    d = out_dir / f"clip{n:02d}"
+    d.mkdir(exist_ok=True)
+    local_ss = max(0.0, clip["start"] - 0.3 - base)
+    origin = base + local_ss
+    make_ass(d / "captions.ass", clip, sents, origin)
+    if layout == "crop":
+        fc = "[0:v]crop=ih*9/16:ih,scale=1080:1920[v0];[v0]ass=captions.ass[v]"
+    else:
+        fc = ("[0:v]split=2[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,"
+              "crop=1080:1920,boxblur=25:3[bg];[b]scale=1080:-2[fg];"
+              "[bg][fg]overlay=(W-w)/2:(H-h)/2[v0];[v0]ass=captions.ass[v]")
+    slug = re.sub(r"[^a-z0-9]+", "_", str(clip.get("title") or "clip").lower()).strip("_")[:40] or "clip"
+    out = (out_dir / f"clip{n:02d}_{slug}.mp4").resolve()
+    base_cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{local_ss:.2f}", "-i", str(video),
+                "-t", f"{clip['end'] - origin + 0.5:.2f}", "-filter_complex", fc, "-map", "[v]", "-map", "0:a?"]
+    tail = ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
+    cpu_enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    gpu_enc = ["-c:v", "h264_nvenc", "-preset", "slow", "-rc", "vbr", "-cq", "20", "-b:v", "0",
+               "-pix_fmt", "yuv420p"]
+    if encoder in ("auto", "nvenc"):
+        try:
+            run(base_cmd + gpu_enc + tail, cwd=str(d))
+            return out
+        except Exception as e:
+            if encoder == "nvenc":
+                raise
+            print(f"      NVENC failed ({str(e)[:80]}), using CPU encoder instead")
+    run(base_cmd + cpu_enc + tail, cwd=str(d))
+    return out
+
+
+# ---------------------------------------------------------------- main
+def main():
+    load_dotenv_file()
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("source", help="YouTube URL or local video file")
+    ap.add_argument("--out", default="clips_out")
+    ap.add_argument("--top", type=int, default=8)
+    ap.add_argument("--candidates", type=int, default=0, help="peaks to judge with LLM (default 3x top)")
+    ap.add_argument("--pre-candidates", type=int, default=0,
+                    help="peak windows to transcribe in peaks mode (default ~1.35x candidates)")
+    ap.add_argument("--mode", choices=["peaks", "full"], default="peaks",
+                    help="peaks = transcribe only ~100s around spikes (minutes for 10h); full = whole audio")
+    ap.add_argument("--whisper-backend", choices=["auto", "local", "api"], default="auto",
+                    help="local = faster-whisper; api = Groq/OpenAI Whisper API; auto = api if STT/GROQ key set")
+    ap.add_argument("--whisper-model", default="small",
+                    help="local faster-whisper model (use small or base on 3GB GPU)")
+    ap.add_argument("--stt-workers", type=int, default=2, help="parallel uploads when --whisper-backend api")
+    ap.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto",
+                    help="local transcription device (auto = GPU, falls back to CPU)")
+    ap.add_argument("--encoder", choices=["auto", "nvenc", "cpu"], default="auto",
+                    help="video encoder (auto = NVIDIA NVENC, falls back to CPU)")
+    ap.add_argument("--language", default=None, help="e.g. en (skips language detection)")
+    ap.add_argument("--layout", choices=["blur", "crop"], default="blur")
+    ap.add_argument("--min-score", type=int, default=7)
+    ap.add_argument("--delay", type=float, default=4.0, help="seconds between live LLM calls")
+    ap.add_argument("--skip-llm-check", action="store_true", help="skip startup LLM preflight check")
+    ap.add_argument("--full", action="store_true", help="download the whole video (not lite mode)")
+    ap.add_argument("--no-render", action="store_true")
+    ap.add_argument("--no-chat", action="store_true")
+    args = ap.parse_args()
+
+    try:
+        llm_cfg = resolve_llm_config()
+        stt_cfg = resolve_stt_config(args.whisper_backend, args.whisper_model)
+    except ValueError as e:
+        sys.exit(str(e))
+
+    from openai import OpenAI
+    client = OpenAI(base_url=llm_cfg["base_url"], api_key=llm_cfg["api_key"], timeout=120)
+    if not args.skip_llm_check:
+        client = verify_llm(client, llm_cfg)
+
+    t_start = time.time()
+    out_dir = Path(args.out)
+    work = out_dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    check_cache(work, source_key(args.source))
+
+    src = get_source(args.source, work, args.full)
+    db = audio_db(src["audio"], work)
+    duration = len(db)
+    print(f"    stream length: {hms(duration)}")
+    chat = None if args.no_chat else get_chat_counts(src["url"], work, duration)
+
+    n_candidates = args.candidates or args.top * 3
+
+    if args.mode == "peaks":
+        pre_k = args.pre_candidates or max(n_candidates, int(round(n_candidates * 1.35)))
+        pre_sig = build_pre_signal(db, chat, duration)
+        pre_peaks = pick_peaks(pre_sig, pre_k)
+        intervals = peak_windows(pre_peaks, duration)
+        tx_secs = sum(e - s for s, e in intervals)
+        pct = 100.0 * tx_secs / max(1, duration)
+        print(f"[4] Peak-only transcription ({stt_cfg['backend']}:{stt_cfg['model']}): "
+              f"{len(pre_peaks)} spikes -> {len(intervals)} windows "
+              f"({tx_secs / 60:.1f} min of {hms(duration)}, {pct:.1f}% of stream)")
+        words = transcribe_intervals(src["audio"], work, stt_cfg, intervals,
+                                     args.device, args.language, args.stt_workers)
+    else:
+        print(f"[4] Full-stream transcription ({stt_cfg['backend']}:{stt_cfg['model']})...")
+        words = transcribe_full(src["audio"], work, stt_cfg, duration,
+                                args.device, args.language, args.stt_workers)
+        pre_peaks = None
+
+    if not words:
+        sys.exit("No speech found.")
+    sents = to_sentences(words)
+
+    print("[5] Scoring highlights...")
+    sig = build_signal(db, words, chat, duration)
+    if pre_peaks is not None:
+        # Re-rank our transcribed peaks with the hype-word signal so hype speech beats pure noise
+        peaks = sorted(pre_peaks, key=lambda p: float(sig[p]), reverse=True)[:n_candidates]
+    else:
+        peaks = pick_peaks(sig, n_candidates)
+    print(f"    judging {len(peaks)} peaks with {llm_cfg['model']}")
+
+    clips, failures = [], 0
+    smax = max(float(sig.max()), 1e-6)
+    for i, p in enumerate(peaks, 1):
+        print(f"  [{i}/{len(peaks)}] peak at {hms(p)}")
+        c, ok, made_call = judge_peak(client, llm_cfg["model"], p, sents, float(sig[p]),
+                                      llm_cfg["reasoning"], work=work)
+        if not ok:
+            failures += 1
+        elif c is None:
+            print("      no clip here")
+        elif c["llm_score"] >= args.min_score:
+            c["signal"] = round(float(sig[p]) / smax * 10, 1)
+            c["final"] = round(0.7 * c["llm_score"] + 0.3 * c["signal"], 2)
+            clips.append(c)
+            print(f"      kept: {c['title']} (llm {c['llm_score']}, signal {c['signal']})")
+        else:
+            print(f"      scored {c['llm_score']} < {args.min_score}, dropped")
+        if made_call and i < len(peaks) and args.delay > 0:
+            time.sleep(args.delay)
+
+    if failures == len(peaks):
+        sys.exit("Every LLM call failed, so no clips could be judged. Check LLM_BASE_URL / LLM_API_KEY / "
+                 "LLM_MODEL and the error messages above. Transcripts are cached, so re-running is instant.")
+    if failures:
+        print(f"    note: {failures}/{len(peaks)} peaks could not be judged (API/parse errors)")
+
+    final = dedupe(clips)[: args.top]
+    print(f"[6] {len(final)} clips selected")
+
+    for n, c in enumerate(final, 1):
+        c["range"] = f"{hms(c['start'])} - {hms(c['end'])}"
+        if not args.no_render:
+            print(f"    clip {n}/{len(final)}: " + ("downloading section..." if not src["video"] else "rendering..."))
+            try:
+                if src["video"]:
+                    video, base = src["video"], 0.0
+                else:
+                    video, base = fetch_section(src["url"], c, work, n)
+                c["file"] = str(render(video, base, c, sents, out_dir, n, args.layout, args.encoder))
+            except Exception as e:
+                print(f"      render failed for clip {n}: {str(e)[:200]} (continuing)")
+                c["file"] = None
+
+    (out_dir / "clips.json").write_text(json.dumps(final, indent=2, ensure_ascii=False), encoding="utf-8")
+    with open(out_dir / "clips.txt", "w", encoding="utf-8") as f:
+        for n, c in enumerate(final, 1):
+            f.write(f"#{n} {c.get('title', '')}  [final {c['final']} | llm {c['llm_score']} | signal {c['signal']}]\n"
+                    f"  {c['range']} (~{c['end'] - c['start']:.0f}s)  category: {c.get('category', '')}\n"
+                    f"  hook: \"{c.get('hook_line', '')}\"\n  on-screen: {c.get('hook_text', '')}\n"
+                    f"  why: {c.get('why', '')}\n  tip: {c.get('editing_tip', '')}\n\n")
+    print(f"[DONE] finished in {time.time() - t_start:.1f}s -> see {out_dir}/clips.txt")
+
+
+if __name__ == "__main__":
+    main()
